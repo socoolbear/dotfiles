@@ -23,6 +23,8 @@ CWD_MOVED='(^|[;&|(])[[:space:]]*(cd|pushd)[[:space:]]|git[[:space:]]+-C[[:space
 # repo:브랜치 → 그 브랜치에 들어가면 일어나는 배포 (AGENTS.md "배포 확인 지점" 표와 맞춘다)
 PROD_TARGETS=" xxxme/xxx:master xxxme/xxx:main xxxme/xxx:main "
 DEV_TARGETS=" xxxme/msa:main xxxme/xxx:dev xxxme/xxx:dev "
+# 서비스 배포가 없는 대상 (라이브러리 발행 등) — 묻지 않고 진행
+NODEPLOY_TARGETS=" xxxme/xxx:main "
 
 input=$(cat)
 
@@ -160,6 +162,8 @@ classify() {
     echo none
   elif [[ "${repo}" == "workflow" ]]; then
     echo "${branch}"
+  elif [[ "${NODEPLOY_TARGETS}" == *" ${repo}:${branch} "* ]]; then
+    echo none
   elif [[ "${PROD_TARGETS}" == *" ${repo}:${branch} "* ]]; then
     echo prod
   elif [[ "${DEV_TARGETS}" == *" ${repo}:${branch} "* ]]; then

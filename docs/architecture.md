@@ -25,6 +25,7 @@
 Homebrew 갱신을 **정해진 시각에만** 수행합니다. 작업 중인 `brew` 명령이 자동 갱신에 붙잡히거나, 로그인할 때마다 갱신이 시작되는 일을 없애기 위한 구성입니다.
 
 - `zsh/zshrc` 의 `HOMEBREW_NO_AUTO_UPDATE=1` — brew 명령이 스스로 갱신하지 않음 (기존 `HOMEBREW_AUTO_UPDATE_SECS` 대체)
+- `claude/settings.json` 의 `env.DISABLE_AUTOUPDATER=1` — Claude Code (`claude-code@latest` cask) 가 세션마다 스스로 갱신 확인 · `brew upgrade` · 재시작 안내를 하지 않음. 갱신은 이 예약 작업의 `brew upgrade --cask` 가 맡고, 새 세션부터 새 버전으로 뜸. 이 변수는 플러그인 자동 갱신도 끄므로 `FORCE_AUTOUPDATE_PLUGINS=1` 로 플러그인 갱신은 살려 둠
 - `launchd/com.socoolbear.brew-scheduled-update.plist` — **예약 시각 매일 04:30** (`StartCalendarInterval`), `RunAtLoad` 는 꺼둠
 - `scripts/brew-scheduled-update.sh` — `brew update` → `brew upgrade --formula` → `brew upgrade --cask` → `brew cleanup --prune=30`. 한 단계가 실패해도 다음 단계는 돌고, 두 upgrade 는 실패하면 60초 뒤 한 번 더 시도합니다
 

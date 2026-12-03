@@ -9,6 +9,8 @@
 #   harness-reset.sh apply [--ref <브랜치>] [--dry-run]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
 #   harness-reset.sh rollback <archive> [--dry-run]       apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
 #   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다
+#              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다)
+# Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
 # apply 의 순서 — 단계마다 지금 상태를 먼저 보고, 이미 끝났으면 건너뛴다 (실패한 뒤 다시 돌리면 남은 것만 한다)
 #   1 사전 점검 · 자동 갱신 잠금   2 백업   3 dotfiles 브랜치   4 개인 마켓플레이스 · 남길 플러그인   5 make sync
@@ -140,6 +142,7 @@ BACKUP_PATHS=(
     "${HOME}/.codex/AGENTS.override.md"
     "${HOME}/.local/state/claude-loop"
     "${HOME}"/Library/LaunchAgents/com.socoolbear.*.plist
+    "${XDG_STATE_HOME:-${HOME}/.local/state}/claude-settings-private"
 )
 
 #--------------------------------------------------------------------------
@@ -326,7 +329,7 @@ onExit() {
         say "실패로 멈췄습니다. settings.json 은 되돌렸고 잠금은 풀었습니다. 반쯤 된 상태는 자동으로 되돌리지 않습니다."
         say "  로그: ${LOG}"
         say "  원인을 고친 뒤 이어서: bash ${script} ${COMMAND}${REF:+ --ref ${REF}}${ARCHIVE:+ ${ARCHIVE}}"
-        say "  옛 하네스로 되돌리기: bash ${script} rollback ${ARCHIVE_MADE:-${BACKUP_DIR}/harness-<날짜>-${HOST}.tar.gz}"
+        say "  옛 하네스로 되돌리기: bash ${script} rollback ${ARCHIVE_MADE:-${ARCHIVE:-${BACKUP_DIR}/harness-<날짜>-${HOST}.tar.gz}}"
     fi
 
     removeCopy || true
@@ -470,6 +473,11 @@ checkTools() {
 
     (( ${#missing[@]} == 0 )) || die "명령이 없습니다: ${missing[*]}"
     git -C "${DOTFILES_DIR}" rev-parse --git-dir >/dev/null 2>&1 || die "dotfiles 저장소가 없습니다: ${DOTFILES_DIR}"
+
+    # 시험 세션처럼 CLAUDE_CONFIG_DIR 이 다른 곳이면 플러그인은 그 폴더, ~/.config · ~/.codex · ~/.local 은 실제 홈이 대상이 되어 섞인다
+    if [[ -n "${CLAUDE_CONFIG_DIR:-}" && "${CLAUDE_CONFIG_DIR%/}" != "${HOME}/.claude" ]]; then
+        die "CLAUDE_CONFIG_DIR (${CLAUDE_CONFIG_DIR}) 이 ~/.claude 가 아닙니다 — 그 변수 없이 터미널에서 다시 실행하세요"
+    fi
 }
 
 # rollback 이 settings 의 개인 마켓플레이스 source 에 적은 ref 하나만 더러운 것이면 그것만 지운다 (나머지 변경은 사람이 정리)
@@ -637,10 +645,17 @@ fetchDotfiles() {
     run git -C "${DOTFILES_DIR}" fetch --quiet --tags origin
 }
 
+# 인자: 브랜치 — 원격 브랜치가 새 구성인가 (옛 전역 지시 파일이 없고 이 스크립트가 있음). rollback 의 판정과 같은 기준
+isNewTree() {
+    ! git -C "${DOTFILES_DIR}" cat-file -e "origin/$1:claude/CLAUDE.md" 2>/dev/null \
+        && git -C "${DOTFILES_DIR}" cat-file -e "origin/$1:scripts/harness-reset.sh" 2>/dev/null
+}
+
 # 인자: 브랜치 — (fetch 한 뒤) 그 브랜치로 바꾸고 원격까지 fast-forward
 switchDotfilesBranch() {
     local target=$1
     local current
+
 
     current=$(currentBranchOf "${DOTFILES_DIR}")
 
@@ -671,10 +686,37 @@ registerMarketplace() {
         return 0
     fi
 
+    # remove 뒤 add 가 실패하면 개인 플러그인이 모두 빠진 채 멈추므로 받을 수 있는지 먼저 본다
+    if [[ -n "${want}" ]] && ! git ls-remote --exit-code "${MARKETPLACE_URL}" "refs/heads/${want}" "refs/tags/${want}" >/dev/null 2>&1; then
+        die "${MARKETPLACE_URL} 에서 ${want} (브랜치 · 태그) 를 찾지 못했습니다 — 네트워크 · push 를 확인하세요 (아직 아무것도 바꾸지 않음)"
+    fi
+
     guardSettings
     [[ "${have}" == "-" ]] || runClaude plugin marketplace remove "${MARKETPLACE}" --scope user
     runClaude plugin marketplace add "${source}" --scope user
     restoreSettings
+}
+
+# settings 의 extraKnownMarketplaces 중 이 장비에 등록되지 않은 것을 등록한다 (개인 마켓플레이스는 registerMarketplace 가 맡음).
+# make sync 는 마켓플레이스를 등록하지 않아, 남길 플러그인의 마켓플레이스가 없는 장비는 설치에서 멈춘다
+registerDeclaredMarketplaces() {
+    local name source found=""
+
+    [[ -f "${SETTINGS}" ]] || return 0
+
+    while IFS=$'\t' read -r name source; do
+        [[ -n "${name}" && -n "${source}" ]] || continue
+        [[ "${name}" != "${MARKETPLACE}" ]] || continue
+        isMarketplaceKnown "${name}" && continue
+        found=1
+        guardSettings
+        runClaude plugin marketplace add "${source}" --scope user
+    done < <(jq -r '.extraKnownMarketplaces // {} | to_entries[]
+        | [.key, (if .value.source.source == "github" then .value.source.repo else .value.source.url end)
+            + (if .value.source.ref then "#" + .value.source.ref else "" end)] | @tsv' "${SETTINGS}")
+
+    restoreSettings
+    [[ -n "${found}" ]] || say "  settings 에 적힌 다른 마켓플레이스는 모두 등록돼 있음"
 }
 
 # 인자: 플러그인 id... — 없으면 설치, 있는데 마켓플레이스의 지금 판이 아니면 update, 그래도 다르면 데이터를 두고 다시 깐다
@@ -1024,10 +1066,18 @@ applyHarness() {
     step "3/9 dotfiles → ${REF:-기본 브랜치}"
     target=${REF:-$(defaultBranchOf "${DOTFILES_DIR}")}
     fetchDotfiles
+    if ! isNewTree "${target}"; then
+        local stale="원격 dotfiles 의 ${target} 가 아직 옛 구성입니다 (claude/CLAUDE.md 가 있거나 harness-reset.sh 가 없음) — push 를 확인하세요"
+
+        [[ -n "${DRY_RUN}" ]] || die "${stale}"
+        warn "${stale} (dry-run 은 fetch 하지 않아 지난 fetch 기준)"
+    fi
+
     switchDotfilesBranch "${target}"
 
     step "4/9 개인 마켓플레이스 (ref '${REF:-없음}') · 남길 플러그인"
     registerMarketplace "${REF}"
+    registerDeclaredMarketplaces
     ensurePlugins "${KEEP_PLUGINS[@]}"
     restorePluginData
 

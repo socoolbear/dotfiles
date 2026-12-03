@@ -11,16 +11,7 @@
   "permissions": {
     "defaultMode": "auto"
   },
-  "autoMode": {
-    "environment": [
-      "$defaults",
-      "Source control: the employer's GitHub org (name kept out of this public file) and all repos under it — the user's work repos live there and are checked out as worktrees under the task workspace"
-    ],
-    "soft_deny": [
-      "$defaults",
-      "Production Deploy: any GitHub workflow_dispatch with environment=production; ArgoCD Sync of a production app"
-    ]
-  },
+  "model": "opus",
   "hooks": {
     "PreToolUse": [
       {
@@ -245,11 +236,38 @@
     }
   },
   "language": "korean",
-  "model": "opus",
   "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
-      "effortLevel": "high"
+      "effortLevel": "high",
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-sonnet-5-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-haiku-5-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5-1": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-sonnet-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-4-8": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-4-7": {
+      "autoCompactWindow": "auto"
     }
   },
   "autoCompactWindow": 500000,
@@ -262,5 +280,15 @@
   "switchModelsOnFlag": false,
   "teammateMode": "auto",
   "agentPushNotifEnabled": true,
-  "skipAutoPermissionPrompt": true
+  "skipAutoPermissionPrompt": true,
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Production Deploy: any GitHub workflow_dispatch with environment=production; ArgoCD Sync of a production app"
+    ],
+    "environment": [
+      "$defaults",
+      "Source control: the employer's GitHub org (name kept out of this public file) and all repos under it — the user's work repos live there and are checked out as worktrees under the task workspace"
+    ]
+  }
 }

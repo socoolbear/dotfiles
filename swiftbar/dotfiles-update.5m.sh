@@ -8,7 +8,7 @@
 #
 # 띄우는 것: 직접 확인 필요 · 실패, 하루 넘게 이어진 "받아오지 못함", 3일 넘게 돌지 않은 자동 갱신.
 # 줄마다 상태 파일의 메뉴 줄 ("<대상>: <짧은 상태>") 을 쓰고, 그 줄의 하위 메뉴에 상세 · 시작 시각 · 이번 실행의 오류 문장을 둔다
-# (줄 자체는 누르는 단추가 아니다 — 다시 시도는 "지금 업데이트"). 자동 갱신이 도는 동안에는 제목과 마지막 줄이 "갱신 중" 이 된다.
+# (줄 자체는 누르는 단추가 아니다 — 다시 시도는 "지금 업데이트"). 자동 갱신이 도는 동안에는 제목과 마지막 줄이 "갱신 중" 이 되고, 제목의 진행 표시가 돈다 (갱신 스크립트가 0.5초마다 프레임 번호를 넘겨 다시 그리게 한다).
 # 어떤 문구가 와도 메뉴가 화면 폭을 넘지 않게 MAX_CHARS (하위 메뉴는 SUB_MAX_CHARS) 글자에서 자른다.
 #
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -78,7 +78,10 @@ if [[ -n "${holder}" ]] && kill -0 "${holder}" 2>/dev/null; then
 fi
 
 if [[ -n "${RUNNING_SINCE}" ]]; then
-    echo "갱신 중… | sfimage=arrow.triangle.2.circlepath sfcolor=gray"
+    # 갱신 스크립트가 0.5초마다 FRAME (0~7) 을 넘겨 다시 그리게 한다 — 진행 표시의 칸을 하나씩 더 채워 아이콘이 도는 것처럼 보인다
+    [[ "${FRAME:-}" =~ ^[0-7]$ ]] || FRAME=7
+    FILLS=(0.125 0.25 0.375 0.5 0.625 0.75 0.875 1)
+    echo "갱신 중… | sfimage=progress.indicator sfvalue=${FILLS[FRAME]}"
 else
     echo "↓${COUNT} | sfimage=arrow.triangle.2.circlepath sfcolor=orange"
 fi

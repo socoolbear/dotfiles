@@ -791,9 +791,26 @@ sendTestMail() {
 #--------------------------------------------------------------------------
 
 # 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5분 주기에 맡긴다)
+# 인자: 프레임 (선택) — "갱신 중" 아이콘의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
+# pgrep 에 -a 가 있어야 한다: 기본은 자기 조상을 빼고 찾아서, 메뉴의 "지금 업데이트" 로 SwiftBar 가 띄운 실행에서는 SwiftBar 를 못 찾는다
 refreshMenuBar() {
-    pgrep -xq SwiftBar || return 0
-    /usr/bin/open -g "swiftbar://refreshplugin?name=${SWIFTBAR_PLUGIN}" >/dev/null 2>&1 || true
+    local frame=${1:-}
+
+    pgrep -aqx SwiftBar || return 0
+
+    /usr/bin/open -g "swiftbar://refreshplugin?name=${SWIFTBAR_PLUGIN}${frame:+&FRAME=${frame}}" >/dev/null 2>&1 || true
+}
+
+# 이 실행이 도는 동안 메뉴 막대의 "갱신 중" 아이콘을 돌린다 — 0.5초마다 다음 프레임으로 다시 그리게 한다
+# (exec 로 새 판을 불러도 pid 가 같아 계속 돈다. 실행이 끝나면 0.5초 안에 멈춘다)
+animateMenuBar() {
+    local frame=0
+
+    while kill -0 "$$" 2>/dev/null; do
+        refreshMenuBar "${frame}"
+        frame=$(((frame + 1) % 8))
+        sleep 0.5
+    done
 }
 
 # 인자: 명령 이름... — 없는 것을 출력한다
@@ -839,7 +856,7 @@ main() {
     if [[ -z "${stage}" ]]; then
         rotateLog
         log "===== 시작 ====="
-        refreshMenuBar   # 메뉴 막대에 "갱신 중" 을 바로 띄운다
+        animateMenuBar >/dev/null 2>&1 &   # 메뉴 막대에 "갱신 중" 을 바로 띄우고 아이콘을 돌린다
         # 갱신이 끝날 때까지 맥이 잠들지 않게 한다 (exec 뒤에도 pid 가 같아 계속 지켜진다)
         /usr/bin/caffeinate -i -w $$ &
     fi

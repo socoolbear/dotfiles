@@ -4,7 +4,7 @@
 #
 # 심볼릭 링크로 관리할 수 없어 여기서 "생성" 해야 하는 두 가지를 처리한다.
 #   1. /etc/sudoers.d/pmset-sleep — root:wheel 440 이어야 해서 dotfiles 심링크 불가
-#   2. SwiftBar 플러그인 폴더 지정 — 앱 환경설정 (defaults) 이라 파일로 관리 불가
+#   2. SwiftBar 플러그인 폴더 지정 · 다시 그릴 때 흐리게 하지 않기 — 앱 환경설정 (defaults) 이라 파일로 관리 불가
 #
 # 문법이 깨진 파일이 /etc/sudoers.d 에 잠깐이라도 놓이면 시스템 전체 sudo 가 망가진다.
 # 그래서 임시 파일에서 visudo -cf 검증을 통과한 뒤에만 설치한다 (검증 후 설치 순서 고정).
@@ -71,6 +71,10 @@ currentPluginDirectory() {
     defaults read "${SWIFTBAR_DOMAIN}" PluginDirectory 2>/dev/null || true
 }
 
+currentDimOnManualRefresh() {
+    defaults read "${SWIFTBAR_DOMAIN}" DimOnManualRefresh 2>/dev/null || true
+}
+
 restartSwiftBar() {
     pgrep -x SwiftBar >/dev/null || return 0
 
@@ -86,14 +90,16 @@ setupSwiftBar() {
         return 1
     fi
 
-    if [[ "$(currentPluginDirectory)" == "${PLUGIN_DIR}" ]]; then
-        step "SwiftBar 플러그인 폴더 이미 지정됨 — 건너뜀"
+    if [[ "$(currentPluginDirectory)" == "${PLUGIN_DIR}" && "$(currentDimOnManualRefresh)" == "0" ]]; then
+        step "SwiftBar 플러그인 폴더 · 설정 이미 지정됨 — 건너뜀"
         return 0
     fi
 
     step "SwiftBar 플러그인 폴더 지정 (${PLUGIN_DIR})"
     defaults write "${SWIFTBAR_DOMAIN}" PluginDirectory -string "${PLUGIN_DIR}"
     defaults write "${SWIFTBAR_DOMAIN}" MakePluginExecutable -bool true
+    # 다시 그리기를 요청받을 때마다 항목을 흐리게 하지 않는다 — 자동 갱신이 0.5초마다 다시 그려 "갱신 중" 아이콘을 돌리는데 그때마다 깜빡인다
+    defaults write "${SWIFTBAR_DOMAIN}" DimOnManualRefresh -bool false
     restartSwiftBar
 }
 

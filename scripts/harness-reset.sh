@@ -19,6 +19,9 @@
 # settings.json 지키기 — ~/.claude/settings.json 은 dotfiles 파일로 가는 링크인데 `claude plugin` 명령이 이 파일을 다시 쓴다
 # (marketplace remove 는 enabledPlugins 항목까지 지운다). 그런 명령을 묶어 돌리기 전에 떠 두고 끝나면 (실패 · 중단 때도) 되돌린다.
 #
+# marketplace remove 에는 --scope 를 붙이지 않는다 — --scope user 는 user settings 에 선언이 없으면 실패하고 (새 settings 에는 걷어낼
+# 마켓플레이스 선언이 없다), 다른 범위에 선언이 남으면 등록을 두고 선언만 지운다. 범위 없이 $HOME 에서 돌리면 등록 · 설치 · 데이터까지 지운다 (2.1.334 사전 시험)
+#
 # 시험용으로 바꿀 수 있는 경로: HOME · DOTFILES_DIR · WORKSPACE_DIR · CLAUDE_CONFIG_DIR · XDG_CONFIG_HOME · HARNESS_RESET_BACKUP_DIR · HARNESS_RESET_HOST
 # 로그: ~/.local/state/harness-reset/<날짜>.log (dry-run 은 표준출력만)
 
@@ -692,7 +695,7 @@ registerMarketplace() {
     fi
 
     guardSettings
-    [[ "${have}" == "-" ]] || runClaude plugin marketplace remove "${MARKETPLACE}" --scope user
+    [[ "${have}" == "-" ]] || runClaude plugin marketplace remove "${MARKETPLACE}"
     runClaude plugin marketplace add "${source}" --scope user
     restoreSettings
 }
@@ -794,7 +797,7 @@ removePlugins() {
     for name in "${REMOVE_MARKETPLACES[@]}"; do
         isMarketplaceKnown "${name}" || continue
         found=1
-        runClaude plugin marketplace remove "${name}" --scope user
+        runClaude plugin marketplace remove "${name}"
     done
 
     restoreSettings

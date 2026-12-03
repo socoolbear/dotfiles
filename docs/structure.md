@@ -17,7 +17,7 @@
 | `npm/` | 글로벌 NPM 패키지 매니페스트 (`make npm` 이 사용) | — | ❌ (repo 내부 참조) |
 | `git/` | Git 설정 (alias / delta / include) | `~/.gitconfig`, `~/.gitignore_global` | ✅ |
 | `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 1시간마다 키체인 비밀값 사본 정리) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
-| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트 | `~/.local/bin/` (일부) | ✅ (부분) |
+| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`claude-usage-scan.py` — Claude 사용량 집계) | `~/.local/bin/` (일부) | ✅ (부분) |
 | `mcp/` | MCP 서버 설정 파일 (dbhub 읽기 전용 설정) | `~/.config/dbhub/` | ✅ |
 | `macos/` | macOS 시스템 기본값 스크립트 (`defaults.sh`, `make macos` 가 실행) | — | ❌ (스크립트 직접 실행) |
 | `docs/` | 저장소 문서 (목록은 `AGENTS.md` 상세 가이드 표) | — | ❌ (문서 전용) |
@@ -37,8 +37,6 @@
 | `git/gitignore_global` | `~/.gitignore_global` |
 | `tmux/tmux.conf.local` | `~/.config/tmux/tmux.conf.local` |
 | `claude/settings.json` | `~/.claude/settings.json` |
-| `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
-| (workstyle 플러그인) `~/.claude/workstyle/AGENTS.md` | `~/.codex/AGENTS.md` — 취향 규칙은 workstyle 플러그인이 `~/.claude/workstyle/` 에 내놓고 (`claude/CLAUDE.md` 가 홈 기준 경로로 import), Codex 링크는 그 폴더의 `AGENTS.md` 를 가리킨다. 비공개 배포 표 `~/.config/claude/deploy-targets.md` 와 장비 규칙 `~/.config/claude/local-rules.md` (원본은 워크스페이스 repo 의 `policy/`) 는 `make sync` 가 `~/.codex/AGENTS.override.md` 로 합친다. |
 | `mise/config.toml` | `~/.config/mise/config.toml` |
 | `atuin/config.toml` | `~/.config/atuin/config.toml` |
 | `scripts/brew-scheduled-update.sh` | `~/.local/bin/brew-scheduled-update` |
@@ -52,7 +50,7 @@
 
 > `launchd/*.plist` 는 링크하지 않고 `make sync` (`scripts/launchd-agents.sh`) 가 `~/Library/LaunchAgents/` 에 같은 이름으로 만든다.
 >
-> 슬래시 명령 · 스킬 · 에이전트는 dotfiles 가 링크하지 않는다 — 작업 장치는 cc-marketplace 플러그인 (workstyle 등) 이 싣는다. `~/.local/bin/workstyle` · `loop-metrics` 는 `make sync` 가 부르는 `workstyle install` 이 만드는 실행 파일이다.
+> 전역 규칙 · 슬래시 명령 · 스킬 · 에이전트는 dotfiles 가 링크하지 않는다 — cc-marketplace 플러그인이 싣고, 전역 규칙은 workstyle 플러그인의 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사한다. 옛 하네스가 걸던 `~/.claude/CLAUDE.md` · `~/.claude/docs` · `~/.codex/AGENTS.md` 링크는 dotfiles · 옛 규칙 폴더를 가리킬 때만, `~/.codex/AGENTS.override.md` 는 옛 sync 의 표시가 있을 때만 `make sync` 가 지운다.
 
 ## 심볼릭 링크 매핑 — 디렉토리
 
@@ -62,7 +60,6 @@
 | `karabiner/` | `~/.config/karabiner/` |
 | `swiftbar/` | `~/.swiftbar-plugins/` |
 | `claude/scripts/` | `~/.claude/scripts/` |
-| `claude/docs/` | `~/.claude/docs/` *(전역 교훈 `lessons.md`)* |
 | `alfred/workflows/*/` | `~/Library/Application Support/Alfred/Alfred.alfredpreferences/workflows/<name>` *(와일드카드 자동 발견, 디렉토리 단위)* |
 
 > `claude/mods/*/` (Claude Code mod) 는 링크하지 않고 `claude/settings.json` 의 `env.CLAUDE_CODE_PLUGIN_DIRS` 가 저장소 경로를 직접 가리킵니다 (tmux 로 바로 띄운 세션처럼 zshrc 를 거치지 않는 세션에도 적용).
@@ -85,7 +82,6 @@ make sync
 ```
 .claude/
 ├── plan/                   # 작업 계획서 (claude/settings.json 의 plansDirectory, 계획 모드에서 자동 생성)
-├── skills/                 # 프로젝트 로컬 skill (setup-env, dotfiles-doctor)
-├── settings.json           # 프로젝트 훅 (세션 시작 시 dotfiles-doctor 실행 제안)
-└── settings.local.json     # 프로젝트 로컬 설정
+├── skills/                 # 프로젝트 로컬 skill (dotfiles-doctor)
+└── settings.local.json     # 프로젝트 로컬 설정 (gitignore)
 ```

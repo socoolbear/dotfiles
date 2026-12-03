@@ -14,10 +14,10 @@
 # 받는 주소는 git config user.email 이고, 로그 · 저장소에 적지 않는다.
 # 점검 항목 줄에는 서버 이름 · 경로가 섞일 수 있어 메일에는 건수 · 항목이 나온 영역 제목 (machine.sh 의 고정 문구) · 고친 것의 고정 문구만 넣는다.
 #
-# 발송에 실패하면 다른 알림 없이 로그에 남기고 실패 표시 파일을 둔다. 다음 machine.sh 가 그 파일을 WARN 으로 내고,
-# 세션 시작 때의 doctor 제안 (suggest.sh) 도 그 파일을 본다. 다음 발송이 성공하면 파일을 지운다.
+# 발송에 실패하면 다른 알림 없이 로그에 남기고 실패 표시 파일을 둔다. 다음 machine.sh 가 그 파일을 WARN 으로 낸다.
+# 다음 발송이 성공하면 파일을 지운다.
 #
-# launchd 는 PATH 가 /usr/bin:/bin:/usr/sbin:/sbin 뿐이라 Homebrew · mise 의 명령 (claude · gh · npm · node · jq) 을 못 찾는다.
+# launchd 는 PATH 가 /usr/bin:/bin:/usr/sbin:/sbin 뿐이라 Homebrew · mise 의 명령 (claude · npm · node · jq) 을 못 찾는다.
 # 그래서 여기서 PATH 를 채운다. 그래도 없는 명령은 machine.sh 가 WARN 으로 낸다.
 #
 # 즉시 실행: dotfiles-machine-check (make machine-check)

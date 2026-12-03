@@ -2,7 +2,8 @@
   "skillListingBudgetFraction": 0.02,
   "env": {
     "CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE": "1",
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/.dotfiles/claude/mods/ysk-midturn"
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.dotfiles/claude/mods/ysk-midturn",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
   },
   "attribution": {
     "commit": "",
@@ -32,15 +33,6 @@
             "timeout": 5
           }
         ]
-      },
-      {
-        "matcher": "mcp__plugin_engineering_slack__slack_send_message|mcp__plugin_engineering_slack__slack_schedule_message",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo \"Slack 메시지는 직접 보내지 않는다 — 직접 전송하면 Slack 이 'Sent using @Claude' 를 붙인다 (사용자 지시 2026-11-12, 쓰레드 답글 금지는 2026-11-02). slack_send_message_draft 로 초안을 만들고 사용자가 보내게 한다\" >&2; exit 2"
-          }
-        ]
       }
     ],
     "PostToolUse": [
@@ -62,16 +54,6 @@
             "type": "command",
             "command": "bash ~/.claude/scripts/tmux-claude-state.sh reset",
             "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "aws agent-toolkit update-skill --hook --agent claude-code --no-cli-auto-prompt || true",
-            "timeout": 60
           }
         ]
       }
@@ -184,46 +166,19 @@
     "command": "bash ~/.claude/scripts/statusline-command.sh"
   },
   "enabledPlugins": {
-    "typescript-lsp@claude-plugins-official": true,
-    "ralph-loop@claude-plugins-official": true,
-    "skill-creator@claude-plugins-official": false,
-    "php-lsp@claude-plugins-official": true,
-    "codex@openai-codex": true,
-    "documents@socoolbear-cc-marketplace": true,
-    "project-harness@socoolbear-cc-marketplace": true,
-    "phpstorm-plugin@phpstorm-marketplace": true,
-    "frontend-design@claude-plugins-official": true,
-    "datadog@claude-plugins-official": false,
     "catchup@socoolbear-cc-marketplace": true,
-    "worktrees@socoolbear-cc-marketplace": true,
     "taskspace@socoolbear-cc-marketplace": true,
     "cc-plugin-you-should-know@builtin": true,
-    "clangd-lsp@claude-plugins-official": true,
-    "programming@socoolbear-cc-marketplace": true,
     "sessions@socoolbear-cc-marketplace": true,
-    "deploy-guard@socoolbear-cc-marketplace": true,
     "workstyle@socoolbear-cc-marketplace": true,
     "cc-safety-net@cc-marketplace": true
   },
   "extraKnownMarketplaces": {
-    "openai-codex": {
-      "source": {
-        "source": "github",
-        "repo": "openai/codex-plugin-cc"
-      },
-      "autoUpdate": true
-    },
     "socoolbear-cc-marketplace": {
       "source": {
         "source": "git",
-        "url": "https://github.com/socoolbear/cc-marketplace.git"
-      },
-      "autoUpdate": true
-    },
-    "phpstorm-marketplace": {
-      "source": {
-        "source": "github",
-        "repo": "jetbrains/phpstorm-claude-marketplace"
+        "url": "https://github.com/socoolbear/cc-marketplace.git",
+        "ref": "harness-reset"
       },
       "autoUpdate": true
     },

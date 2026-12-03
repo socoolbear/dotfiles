@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# dotfiles · cc-marketplace 체크아웃 · Claude 플러그인을 Claude 세션과 별개로 하루 1회 갱신하는 예약 작업
+# dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 갱신하는 예약 작업
 # (launchd: com.socoolbear.dotfiles-auto-update).
 #
 # 안전할 때만 조용히 받고, 못 받았으면 상태 파일에 "직접 확인 필요" (manual) 로 적는다. 메뉴 막대 (swiftbar/dotfiles-update.5m.sh) 는
@@ -12,7 +12,7 @@
 # 못 보냈으면 실패 표시 파일 (mail-failed) 을 두고 다음 실행 때 다시 보낸다 — 다음 machine.sh 가 그 파일을 WARN 으로 낸다.
 # 끄기: DOTFILES_AUTO_UPDATE_MAIL=0
 #
-# 저장소 (dotfiles · cc-marketplace 체크아웃) 를 받는 조건 — 셋 다 맞을 때만 git merge --ff-only:
+# 저장소 (dotfiles) 를 받는 조건 — 셋 다 맞을 때만 git merge --ff-only:
 #   1. 미커밋 · 미추적 변경이 없다   2. 기본 브랜치에 있다   3. 원격보다 앞선 로컬 커밋이 없다
 # 하나라도 어긋나면 작업 트리를 건드리지 않는다 (fetch 만 한다). reset · checkout -- · stash · clean 은 쓰지 않는다.
 # 받기 전 커밋은 로그에 남긴다. 되돌리기는 사람이 한다 (git reset --keep <커밋>).
@@ -107,7 +107,7 @@ targetLabel() {
     case "$1" in
         plugins) echo "플러그인" ;;
         brewfile) echo "Brewfile" ;;
-        *) echo "$1" ;;   # dotfiles · cc-marketplace 는 저장소 이름 그대로
+        *) echo "$1" ;;   # dotfiles 는 저장소 이름 그대로
     esac
 }
 
@@ -506,27 +506,7 @@ recheckBrewfile() {
 }
 
 #--------------------------------------------------------------------------
-# 대상 ② cc-marketplace 체크아웃 — 규칙 폴더 ~/.claude/workstyle 이 체크아웃을 가리키는 심링크일 때만
-#--------------------------------------------------------------------------
-
-updateMarketplaceCheckout() {
-    local rulesLink="${HOME}/.claude/workstyle"
-    local root=""
-
-    if [[ -L "${rulesLink}" ]]; then
-        root=$(git -C "$(readlink "${rulesLink}")" rev-parse --show-toplevel 2>/dev/null || true)
-    fi
-
-    if [[ -z "${root}" ]]; then
-        setStatus cc-marketplace skipped "체크아웃 없음"
-        return 0
-    fi
-
-    updateRepo cc-marketplace "${root}" || true
-}
-
-#--------------------------------------------------------------------------
-# 대상 ③ 설치된 Claude 플러그인 — 세션 시작 때의 자동 갱신과 같은 범위
+# 대상 ② 설치된 Claude 플러그인 — 세션 시작 때의 자동 갱신과 같은 범위
 #   autoUpdate 가 켜진 마켓플레이스 (값이 없으면 공식 마켓플레이스만 켜진 것으로 본다 — Claude Code 기본값) 를 갱신하고,
 #   그 마켓플레이스에서 켜 둔 플러그인을 갱신한다. 플러그인이 새 명령 승인을 요구하면 -y 로 넘기지 않고 직접 확인 필요로 둔다.
 #   실패는 --json 결과의 failureCode 로 나눈다. 켜져 있지만 설치되지 않은 것 (not_installed) 은 갱신 실패가 아니라
@@ -870,12 +850,10 @@ main() {
 
     if [[ -n "${missing}" ]]; then
         setStatus dotfiles failed "${missing% } 명령 없음"
-        setStatus cc-marketplace failed "${missing% } 명령 없음"
     else
         [[ -n "${stage}" ]] || updateDotfiles "${dotfiles}"
         runSyncIfPending "${dotfiles}"
         recheckBrewfile "${dotfiles}"
-        updateMarketplaceCheckout
     fi
 
     updatePlugins

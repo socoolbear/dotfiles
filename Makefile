@@ -6,9 +6,6 @@
 # Makefile 위치 기반 (cwd 와 독립) — make -C / -f 에서도 안전
 DOTFILES := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
 
-# sync 가 만든 ~/.codex/AGENTS.override.md 표시 (clean 과 sync 가 이 표시가 있는 파일만 지운다)
-CODEX_OVERRIDE_MARK := <!-- make sync 가 claude/AGENTS.md + ~/.config/claude/deploy-targets.md 로 만든 파일 -->
-
 all: sync
 
 #--------------------------------------------------------------------------
@@ -33,7 +30,7 @@ help:
 	@echo "    brew-scheduled-update-log    예약 갱신 작업 최근 로그 출력"
 	@echo "    machine-check       주 1회 장비 점검을 지금 즉시 실행 (예약 대기 없이)"
 	@echo "    machine-check-log   장비 점검 최근 로그 출력"
-	@echo "    auto-update         dotfiles · cc-marketplace · 플러그인 자동 갱신을 지금 즉시 실행"
+	@echo "    auto-update         dotfiles · 플러그인 자동 갱신을 지금 즉시 실행"
 	@echo "    auto-update-log     자동 갱신 상태와 최근 로그 출력"
 	@echo "    mise          mise/config.toml 의 글로벌 도구 설치 (node, go)"
 	@echo "    npm           NPM globals (npm/globals.txt + @nestjs/cli)"
@@ -86,7 +83,7 @@ machine-check-log:
 	@tail -n 40 $(HOME)/Library/Logs/dotfiles-machine-check.log 2>/dev/null || echo "아직 로그가 없습니다."
 
 #--------------------------------------------------------------------------
-# 자동 갱신 예약 (launchd 가 하루 1회 dotfiles · cc-marketplace 체크아웃 · Claude 플러그인을 안전할 때만 받는다)
+# 자동 갱신 예약 (launchd 가 하루 1회 dotfiles · Claude 플러그인을 안전할 때만 받는다)
 #--------------------------------------------------------------------------
 
 auto-update:
@@ -114,7 +111,6 @@ LINKS_SINGLE := \
     git/gitignore_global:.gitignore_global \
     tmux/tmux.conf.local:.config/tmux/tmux.conf.local \
     claude/settings.json:.claude/settings.json \
-    claude/CLAUDE.md:.claude/CLAUDE.md \
     mise/config.toml:.config/mise/config.toml \
     atuin/config.toml:.config/atuin/config.toml \
     scripts/brew-scheduled-update.sh:.local/bin/brew-scheduled-update \
@@ -131,8 +127,7 @@ LINKS_DIR := \
     ghostty:.config/ghostty \
     karabiner:.config/karabiner \
     swiftbar:.swiftbar-plugins \
-    claude/scripts:.claude/scripts \
-    claude/docs:.claude/docs
+    claude/scripts:.claude/scripts
 
 # alfred/workflows/*/ — 와일드카드 자동 발견 (워크플로우 추가 시 Makefile 수정 불필요)
 # 대상 경로에 공백이 있어 LINKS_DIR 루프와 분리. 디렉토리 단위 심링크 (Alfred 는 심링크 폴더도 워크플로우로 인식)
@@ -184,35 +179,6 @@ sync: ohmyzsh ohmytmux
 	@git -C $(DOTFILES) config filter.claude-private.smudge 'bash $(DOTFILES)/scripts/claude-settings-clean.sh smudge'
 	@git -C $(DOTFILES) config filter.claude-private.required true
 
-	@# ~/.codex/AGENTS.md 가 실파일이면 백업 (아래 ln -sf 가 덮어쓰므로 — 이전엔 Codex 가 손으로 만든 실파일이었다)
-	@if [ -e $(HOME)/.codex/AGENTS.md ] && [ ! -L $(HOME)/.codex/AGENTS.md ]; then \
-		mv $(HOME)/.codex/AGENTS.md $(HOME)/.codex/AGENTS.md.bak; \
-		echo "==> ~/.codex/AGENTS.md 실파일을 AGENTS.md.bak 으로 백업 (취향 규칙 심링크로 교체)"; \
-	fi
-
-	@# 취향 규칙 (AGENTS.md 등) 은 workstyle 플러그인이 ~/.claude/workstyle 에 내놓는다 (사본이거나 플러그인 체크아웃 심링크).
-	@# Codex 는 그 폴더의 AGENTS.md 를 읽는다. 폴더가 없으면 걸지 않고 알린다 (플러그인 설치 뒤 세션에서 /workstyle:setup)
-	@if [ -f $(HOME)/.claude/workstyle/AGENTS.md ]; then \
-		mkdir -p $(HOME)/.codex; \
-		ln -sfn $(HOME)/.claude/workstyle/AGENTS.md $(HOME)/.codex/AGENTS.md; \
-	else \
-		echo "==> ~/.claude/workstyle/AGENTS.md 가 없어 ~/.codex/AGENTS.md 를 걸지 못했습니다 — workstyle 플러그인 설치 뒤 세션에서 /workstyle:setup"; \
-	fi
-
-	@# Codex 는 @import 를 못 읽어 취향 규칙 (AGENTS.md) + 비공개 배포 표 + 장비 규칙 (local-rules.md) 을 AGENTS.override.md 로 합쳐 준다
-	@# (Codex 는 이 파일이 있으면 AGENTS.md 대신 읽는다 — 복사본이라 AGENTS.md·표를 고치면 make sync 를 다시 돌린다)
-	@if [ -f $(HOME)/.config/claude/deploy-targets.md ] && [ -f $(HOME)/.claude/workstyle/AGENTS.md ]; then \
-	    mkdir -p $(HOME)/.codex; \
-	    if [ -f $(HOME)/.codex/AGENTS.override.md ] && ! grep -qxF "$(CODEX_OVERRIDE_MARK)" $(HOME)/.codex/AGENTS.override.md; then \
-	        mv $(HOME)/.codex/AGENTS.override.md $(HOME)/.codex/AGENTS.override.md.bak; \
-	        echo "==> 손으로 만든 ~/.codex/AGENTS.override.md 를 .bak 으로 백업"; \
-	    fi; \
-	    { echo "$(CODEX_OVERRIDE_MARK)"; cat $(HOME)/.claude/workstyle/AGENTS.md; echo; cat $(HOME)/.config/claude/deploy-targets.md; \
-	      if [ -f $(HOME)/.config/claude/local-rules.md ]; then echo; cat $(HOME)/.config/claude/local-rules.md; fi; } > $(HOME)/.codex/AGENTS.override.md; \
-	elif grep -qxF "$(CODEX_OVERRIDE_MARK)" $(HOME)/.codex/AGENTS.override.md 2>/dev/null; then \
-	    rm -f $(HOME)/.codex/AGENTS.override.md; \
-	fi
-
 	@# 단일 파일 심링크
 	@for entry in $(LINKS_SINGLE); do \
 	    src=$${entry%%:*}; dst=$${entry##*:}; \
@@ -224,8 +190,21 @@ sync: ohmyzsh ohmytmux
 	@# tmux.conf 잔재 정리 (oh-my-tmux 가 ~/.config/tmux/tmux.conf 사용)
 	@rm -f $(HOME)/.tmux.conf
 
-	@# ~/.claude/AGENTS.md 잔재 정리 (있으면 홈 하위 세션에서 전역 지시가 프로젝트 지시로 한 번 더 로드됨 — 전역 지시는 claude/CLAUDE.md 가 ~/.claude/workstyle/ 에서 불러온다)
+	@# ~/.claude/AGENTS.md 잔재 정리 (있으면 홈 하위 세션에서 전역 지시가 프로젝트 지시로 한 번 더 로드됨 — 전역 규칙은 workstyle 플러그인이 ~/.claude/rules/workstyle/ 에 놓는다)
 	@[ ! -L $(HOME)/.claude/AGENTS.md ] || rm $(HOME)/.claude/AGENTS.md
+
+	@# 옛 하네스 잔재 정리 — 목록에서 뺀 링크는 위 루프가 지우지 않는다. dotfiles · 옛 규칙 폴더를 가리키는 링크일 때만 지운다
+	@for link in .claude/CLAUDE.md .claude/docs .codex/AGENTS.md; do \
+		target="$(HOME)/$$link"; \
+		[ -L "$$target" ] || continue; \
+		case "$$(readlink "$$target")" in \
+			$(DOTFILES)/*|$(HOME)/.dotfiles/*|$(HOME)/.claude/workstyle/*|*/plugins/workstyle/rules/*) \
+				rm "$$target"; echo "==> 옛 하네스 링크 정리: ~/$$link";; \
+		esac; \
+	done
+	@# 옛 sync 가 Codex 용으로 합쳐 만든 파일 — 첫 줄 표시가 있을 때만 지운다
+	@grep -qxF "<!-- make sync 가 claude/AGENTS.md + ~/.config/claude/deploy-targets.md 로 만든 파일 -->" $(HOME)/.codex/AGENTS.override.md 2>/dev/null \
+		&& rm -f $(HOME)/.codex/AGENTS.override.md && echo "==> 옛 하네스 파일 정리: ~/.codex/AGENTS.override.md" || true
 
 	@# 디렉토리 심링크 (rm -rf 후 재링크)
 	@for entry in $(LINKS_DIR); do \
@@ -270,7 +249,6 @@ sync: ohmyzsh ohmytmux
 
 clean:
 	@bash $(DOTFILES)/scripts/launchd-agents.sh clean
-	@grep -qxF "$(CODEX_OVERRIDE_MARK)" $(HOME)/.codex/AGENTS.override.md 2>/dev/null && rm -f $(HOME)/.codex/AGENTS.override.md || true
 	@for entry in $(LINKS_SINGLE); do \
 	    rm -f "$(HOME)/$${entry##*:}"; \
 	done
@@ -345,9 +323,6 @@ backup:
 	-cp -i $(HOME)/.private-exports $(HOME)/backup_dotfiles/private-exports
 	-cp -i $(HOME)/.config/claude-notify/config.json $(HOME)/backup_dotfiles/claude-notify-config.json
 	-cp -i $(HOME)/.config/dotfiles/sensitive-words $(HOME)/backup_dotfiles/sensitive-words
-	-cp -i $(HOME)/.config/claude/deploy-targets $(HOME)/backup_dotfiles/deploy-targets
-	-cp -i $(HOME)/.config/claude/deploy-targets.md $(HOME)/backup_dotfiles/deploy-targets.md
-	-cp -i $(HOME)/.config/claude/deploy-qa-patterns $(HOME)/backup_dotfiles/deploy-qa-patterns
 	# dotfiles 심링크의 실제 내용 (참고용 — 원본은 repo)
 	-cp -L -i $(HOME)/.zshrc $(HOME)/backup_dotfiles/zshrc
 	-cp -L -i $(HOME)/.vimrc $(HOME)/backup_dotfiles/vimrc

@@ -53,7 +53,6 @@ mkdir -p ~/code ~/.local/bin
 ### Shell
 
 - 시크릿 환경 변수: `cp zsh/private.export.example ~/.private-exports` 후 토큰 입력 (NTFY/EXA/GitHub 등). zshrc 가 자동 로드합니다.
-- 배포 분류 (비공개): `~/.config/claude/deploy-targets` (배포 점검 훅 대상) 와 `deploy-targets.md` (Claude·Codex 가 읽는 repo 별 표) 의 원본은 비공개 워크스페이스 repo 의 `policy/` 에 있습니다. 워크스페이스를 clone 한 뒤 심링크 두 개를 걸고 (`ln -s <워크스페이스>/policy/deploy-targets ~/.config/claude/deploy-targets`, `.md` 도 같게) `make sync` 를 다시 돌립니다. 워크스페이스가 없는 장비는 cc-marketplace 저장소의 `plugins/deploy-guard/skills/deploy/references/deploy-targets*.example` 을 복사해 실파일로 씁니다. 회사 repo 이름은 사내 보안 정책상 공개 저장소에 넣지 않습니다. 운영 배포 대상이 없는 장비는 `prod` 줄 대신 `no-prod` 한 줄을 둡니다. 파일이 없으면 훅이 main·master·dev push 를 모두 운영 배포로 보고 확인창을 띄우고, 다른 브랜치로 가는 PR 머지는 미분류로 한 번 멈춥니다. repo 별 배포 스크립트 (FTP 업로드 등) 뒤에도 직접 QA 알림을 받으려면 `~/.config/claude/deploy-qa-patterns` 도 옮깁니다 (형식은 같은 폴더의 `deploy-qa-patterns.example`).
 - doctor 금지어 목록: 기존 장비의 `~/.config/dotfiles/sensitive-words` (공개 저장소에 들어가면 안 되는 회사·사람 이름, 한 줄에 정규식 하나) 를 옮겨 둡니다. 저장소에 적으면 그 자체로 노출이라 저장소 밖에 둡니다.
 - doctor MCP 평문 예외 목록: MCP 설정에 평문이어도 되는 값이 있으면 (로컬 docker 기본 비밀번호 등) `~/.config/dotfiles/mcp-plaintext-allow` 에 `서버:키` 를 한 줄씩 적습니다 (권한 600). 없으면 `machine.sh` 가 그 값을 FAIL 로 올립니다. 서버 이름이 회사 이름을 담을 수 있어 저장소 밖에 둡니다.
 - `~/.zsh_history` 마이그레이션은 [migration.md 의 zsh history 섹션](migration.md#zsh-history-동기화-옵션-비교) 참조 (atuin 권장).
@@ -110,9 +109,9 @@ mise trust ~/.dotfiles/mise/config.toml
   - `cmd + shift + A` 충돌 해결: 설정 → 키보드 단축키 → 서비스 → 텍스트 → "터미널에서 man 페이지 인덱스 검색" off
   - `cmd + esc` 안 눌리는 문제 해결: 설정 → 키보드 단축키 → 미션 컨트롤 → "게임 오버레이" off
 - **Claude Code**:
-  - 장비 점검 메일: 주 1회 장비 점검 (launchd) 은 결과를 `claude -p` 로 claude.ai 의 Gmail 커넥터를 써서 `git config user.email` 에게 보냅니다. 장비마다 Claude Code 로그인 (claude.ai 계정) 과 claude.ai 설정의 Gmail 커넥터 연결이 필요하고, 확인은 `dotfiles-machine-check --test-mail` (시험 메일 한 통). 없으면 메일 대신 다음 점검 · 세션 시작 제안에 "메일 발송 실패" 가 뜹니다
+  - 장비 점검 메일: 주 1회 장비 점검 (launchd) 은 결과를 `claude -p` 로 claude.ai 의 Gmail 커넥터를 써서 `git config user.email` 에게 보냅니다. 장비마다 Claude Code 로그인 (claude.ai 계정) 과 claude.ai 설정의 Gmail 커넥터 연결이 필요하고, 확인은 `dotfiles-machine-check --test-mail` (시험 메일 한 통). 없으면 메일 대신 다음 점검에 "메일 발송 실패" 가 뜹니다
   - 예약 작업 셋 (Homebrew 예약 갱신 · 장비 점검 · 자동 갱신) 은 `make sync` 가 그 장비의 홈 경로로 plist 를 만들어 겁니다 (따로 할 일 없음). 시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램 에 작업 이름으로 뜨고, 처음 걸 때 macOS 가 "백그라운드 항목 추가됨" 알림을 띄울 수 있습니다
-  - 자동 갱신 (launchd 매일 11:00): `make sync` 가 등록하고, 없는 것 (cc-marketplace 체크아웃 · claude · SwiftBar) 은 건너뜁니다. 메뉴 막대 표시는 SwiftBar 가 있어야 보이고 (`make sleepguard` 가 플러그인 폴더를 지정), 없으면 주 1회 장비 점검 메일로만 알립니다. 등록 직후 `make auto-update` 로 한 번 돌려 `make auto-update-log` 로 확인합니다
+  - 자동 갱신 (launchd 매일 11:00): `make sync` 가 등록하고, 없는 것 (claude · SwiftBar) 은 건너뜁니다. 메뉴 막대 표시는 SwiftBar 가 있어야 보이고 (`make sleepguard` 가 플러그인 폴더를 지정), 없으면 주 1회 장비 점검 메일로만 알립니다. 등록 직후 `make auto-update` 로 한 번 돌려 `make auto-update-log` 로 확인합니다
   - 브라우저 MCP 는 aside: aside 앱 (dotfiles 밖) 을 먼저 설치하고 `aside` 명령이 PATH 에 잡히는지 (`command -v aside`) 확인한 뒤 `claude mcp add -s user aside -- aside mcp`
 - **ngrok**: `ngrok config add-authtoken <token>` 으로 인증 (`~/.config/ngrok/ngrok.yml` 생성). 토큰은 [dashboard.ngrok.com](https://dashboard.ngrok.com/get-started/your-authtoken) 에서 확인
 - **BetterDisplay**: 첫 실행 시 화면 녹화 권한 요청 승인 (시스템 설정 → 개인정보 보호 및 보안 → 화면 녹화). Pro 라이선스 키 있으면 메뉴바 아이콘 → Settings → License 에서 입력
@@ -123,16 +122,17 @@ mise trust ~/.dotfiles/mise/config.toml
 
 ### Claude
 
-`make sync` 가 `~/.claude/` 하위 (settings.json, CLAUDE.md, scripts, docs) 와 `~/.codex/AGENTS.md` (workstyle 플러그인이 내놓는 `~/.claude/workstyle/AGENTS.md`) 를 심링크합니다. 전역 규칙 (취향 규칙) 은 workstyle 플러그인의 것이라, 플러그인 설치 뒤 세션에서 `/workstyle:setup` 을 한 번 실행해 `~/.claude/workstyle` 를 잡습니다. 작업 훅 · 에이전트 · 슬래시 명령은 dotfiles 가 아니라 플러그인 (workstyle · deploy-guard) 이 싣습니다. dotfiles 를 깔 수 없는 장비와 조직 정책 (배포 분류 · 장비 규칙 · 필요한 플러그인 선언) 은 비공개 워크스페이스 repo 의 `SETUP.md` 를 따릅니다.
+`make sync` 가 `~/.claude/` 하위 (settings.json, scripts) 를 심링크합니다. 전역 규칙은 workstyle 플러그인의 것이라 dotfiles 가 걸지 않습니다 — 플러그인을 설치하면 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사하고, 그다음 세션부터 실립니다. 에이전트 · 스킬은 dotfiles 가 아니라 플러그인 (`enabledPlugins`) 이 싣습니다. dotfiles 를 깔 수 없는 장비와 조직 정책 (필요한 플러그인 선언) 은 비공개 워크스페이스 repo 의 `SETUP.md` 를 따릅니다.
 
-`make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치하고, 장비 등록이 필요한 장치를 다시 겁니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).
+하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh apply` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (apply 가 새 규칙을 깐 뒤 받습니다).
 
-plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed `settings.json` 에 자동 기록되어 모든 장비에 동기화됩니다. 설정이 필요한 plugin 을 켜 두면 설정하지 않은 장비에서 MCP 연결 실패가 매 세션 나므로, 장비마다 다른 plugin (예: 회사 장비의 datadog) 은 공용에서 끄고 `~/.config/claude/machine.json` 에서 켭니다 — `/plugin` 으로 켜면 공용 `settings.json` 이 바뀝니다. 자세한 사용법은 `claude/Readme.md`. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않습니다.
+`make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치합니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).
+
+plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed `settings.json` 에 자동 기록되어 모든 장비에 동기화됩니다. 설정이 필요한 plugin 을 켜 두면 설정하지 않은 장비에서 MCP 연결 실패가 매 세션 나므로, 장비마다 다른 plugin (예: 회사 장비의 datadog) 은 공용 목록에 넣지 않고 `~/.config/claude/machine.json` 에서 켭니다 — `/plugin` 으로 켜면 공용 `settings.json` 이 바뀝니다. 자세한 사용법은 `claude/Readme.md`. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않습니다.
 
 프로젝트 로컬 skill (`.claude/skills/`, dotfiles repo 안에서만 트리거):
 
-- `setup-env` — dotfiles 의 환경 세팅 워크플로우 진입점. "환경 세팅해줘", "dotfiles 동기화", "make update" 같은 표현으로 트리거됩니다.
-- `dotfiles-doctor` — 끊긴 링크·Makefile 매핑·문법을 기계적으로 점검하고, claude/ 하네스를 현재 Claude Code 버전에 맞게 정리합니다. 이 장비의 상태 (MCP 평문 비밀값·폐기된 MCP 패키지·플러그인 정합·예약 작업·비밀값 사본, cc-marketplace 체크아웃이 있으면 그 저장소의 `health.sh` 요약) 도 `machine.sh` 로 점검해 보고만 합니다. "dotfiles 점검", "하네스 최신화" 같은 표현으로 트리거됩니다. 이 저장소에서 세션을 열면 훅 (`.claude/settings.json`) 이 마지막 실행 이후 Claude Code 버전 변경 · 30일 경과 · `doctor.sh` FAIL 중 하나라도 있으면 실행을 제안합니다 (실행은 하지 않음).
+- `dotfiles-doctor` — 민감 정보 · 끊긴 링크 · Makefile 매핑 · 문법을 `doctor.sh` 로 점검해 FAIL 을 고칩니다. 이 장비의 상태 (MCP 평문 비밀값 · 폐기된 MCP 패키지 · 플러그인 정합 · 예약 작업 · 비밀값 사본) 는 `machine.sh` 로 점검해 보고만 합니다. "dotfiles 점검", "doctor" 같은 표현으로 트리거됩니다.
 
 ### 잠자기 방지 (sleepguard)
 

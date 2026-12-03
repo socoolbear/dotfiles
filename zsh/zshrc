@@ -103,7 +103,7 @@ claudeTeam() {
     local settingsArgs=()
 
     [[ -f "${machineSettings}" ]] && settingsArgs=(--settings "${machineSettings}")
-    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude "${settingsArgs[@]}" "$@"
+    claude "${settingsArgs[@]}" "$@"
 }
 alias cc='claudeTeam'
 # tmux 탭 이름을 세션 이름과 같게 고정하고, 종료 후 자동 이름으로 되돌린다

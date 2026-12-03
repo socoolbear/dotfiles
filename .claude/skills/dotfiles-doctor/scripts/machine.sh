@@ -41,7 +41,7 @@ run_limited() {
 # 모두 Brewfile · mise 가 까는 명령이라 없으면 설치나 PATH 를 볼 일이다.
 echo "## 0. 점검에 쓰는 명령"
 
-for required in jq git gh npm node; do
+for required in jq git npm node; do
   command -v "${required}" >/dev/null 2>&1 || warn "명령 없음: ${required} — 이 명령을 쓰는 점검이 빠진다 (설치 · PATH 확인)"
 done
 
@@ -384,29 +384,6 @@ if [[ -d "${BACKUP_DIR}" ]]; then
     age_days=$(( (NOW - $(stat -f %m "${copy}")) / 86400 ))
     warn "오래된 비밀값 사본: ${copy/#${HOME}/${tilde}} (${age_days}일) — 쓸 일이 끝났으면 지울 것"
   done < <(find "${BACKUP_DIR}" -maxdepth 1 -name 'claude-json-*' -mtime +7)
-fi
-
-# --- 7. cc-marketplace 점검 (요약) ---
-# 규칙 폴더 ~/.claude/workstyle 이 체크아웃을 가리키는 심링크일 때만 그 저장소의 health.sh 를 부른다 (옵션 없이 — 시험을 돌리지 않는 정적 점검).
-# 고칠 것은 그 저장소의 evolve 로 한다. 이 점검은 고치지 않는다.
-echo "## 7. cc-marketplace"
-
-rules_link="${H}/.claude/workstyle"
-marketplace_root=""
-[[ -L "${rules_link}" ]] && marketplace_root=$(git -C "$(readlink "${rules_link}")" rev-parse --show-toplevel 2>/dev/null)
-
-if [[ -z "${marketplace_root}" || ! -f "${marketplace_root}/scripts/health.sh" ]]; then
-  info "cc-marketplace 체크아웃 (또는 scripts/health.sh) 없음 — 건너뜀"
-else
-  while IFS= read -r line; do
-    case "${line}" in
-      "[FAIL] "*) fail "cc-marketplace: ${line#\[FAIL\] }" ;;
-      "[WARN] "*) warn "cc-marketplace: ${line#\[WARN\] }" ;;
-      "[INFO] "*) info "cc-marketplace: ${line#\[INFO\] }" ;;
-    esac
-  done < <(bash "${marketplace_root}/scripts/health.sh" 2>&1)
-
-  info "cc-marketplace 의 항목은 그 저장소에서 evolve 로 고친다 (${marketplace_root/#${HOME}/${tilde}})"
 fi
 
 echo

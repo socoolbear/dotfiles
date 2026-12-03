@@ -1,7 +1,7 @@
 # AGENTS.md
 
 > AI 에이전트가 이 저장소를 이해하고 작업하기 위한 가이드
-> 코딩 스타일은 `~/.claude/workstyle/coding-style.md`, 언어·용어·환경 (공용) 은 `~/.claude/workstyle/AGENTS.md`, Claude Code 워크플로우는 `~/.claude/workstyle/workflow-table.md` 참조 (workstyle 플러그인의 글 — 고칠 때는 그 파일을 고치고 플러그인 저장소에 커밋)
+> 전역 규칙 (언어 · 일하는 방식 · 코딩 스타일) 은 cc-marketplace workstyle 플러그인의 `rules/` 에 있다 — 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사한다. 고칠 때는 플러그인 저장소에서 고친다
 
 ## 프로젝트 개요
 
@@ -20,7 +20,7 @@ make brew-scheduled-update     # Homebrew 예약 갱신을 지금 즉시 실행 
 make brew-scheduled-update-log # 예약 갱신 최근 로그 확인
 make machine-check     # 주 1회 장비 점검 (launchd, dotfiles-doctor 의 machine.sh) 을 지금 즉시 실행 — 정해진 두 가지 (예약 작업 등록 · 자동 갱신 다시 돌리기) 는 고치고, 고친 것 · 직접 확인할 것이 있으면 메일
 make machine-check-log # 장비 점검 최근 로그 확인
-make auto-update       # dotfiles · cc-marketplace 체크아웃 · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음
+make auto-update       # dotfiles · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음
 make auto-update-log   # 자동 갱신 상태 (대상별 최신 / 받음 / 확인할 것과 상세) 와 최근 로그 확인
 make sync        # 심볼릭 링크 생성 (oh-my-zsh, oh-my-tmux 자동 설치)
 make mise        # mise/config.toml 의 글로벌 도구 설치 (node, go)

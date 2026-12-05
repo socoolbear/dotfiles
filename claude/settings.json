@@ -191,13 +191,13 @@
     }
   },
   "language": "korean",
-  "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "high",
       "autoCompactWindow": "auto"
     },
     "claude-fable-5-2": {
+      "effortLevel": "high",
       "autoCompactWindow": "auto"
     },
     "claude-sonnet-5-5": {

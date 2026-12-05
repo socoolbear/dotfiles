@@ -8,6 +8,12 @@
   **CLI 인자로 준 디렉토리를 세션 launch 디렉토리로 치환**해 버리므로 인자가 무의미하고,
   내장 도구와 범위가 겹친다. 특정 디렉토리를 열려면 `--add-dir` / `additionalDirectories`.
 
+## 모델 — 해석은 Fable · 실행은 Opus (2026-12-05 사용자 결정)
+- `settings.json` 의 `"model": "opus"` 는 그대로 둔다 — `claude -p` · SDK 세션 (봇 · 스크립트) 이 이 값을 쓴다
+- 대화형으로 여는 세션만 `zsh/zshrc` 의 `claude` 함수가 `--model fable` 을 붙인다 (`cc` · `cct` 도 거친다). `--model` · `-p` · 하위 명령 · 버전 · 도움말 · 재개 (`--resume` · `-c` — 저장된 모델을 따른다) · `--bg` · 터미널이 아닌 입출력에는 붙이지 않는다. 함수를 거치지 않으려면 `command claude`
+- tmux `new-window` 처럼 `.zshrc` 를 읽지 않는 셸로 띄우는 명령에는 `--model` 을 직접 쓴다 (taskspace task-intake · sessions child-session 의 `spawn.sh --model`)
+- effort: 사용자 settings 의 최상위 `effortLevel` 은 최신 모델에서 무시된다 (공식 문서 model-config). 모델별로 `modelSettings."<모델 ID>".effortLevel` 에 둔다
+
 ## 새 장비에서 따로 옮길 것
 - `~/.config/claude/machine.json` — 장비별 Claude 설정 (dotfiles 관리 밖). `cc`·`cct` (`zsh/zshrc` 의 `claudeTeam`) 가 이 파일이 있으면 `--settings` 로 덧붙인다
   - 만들기: `mkdir -p ~/.config/claude` 후 JSON 작성. `--settings` 는 명령줄 설정이라 사용자·프로젝트 설정보다 우선하고, `enabledPlugins` 는 키 단위로 덮인다 (2.1.310 시험)

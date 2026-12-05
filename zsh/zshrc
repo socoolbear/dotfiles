@@ -97,6 +97,36 @@ alias he='helm'
 alias sail='[ -f sail ] && bash sail || bash vendor/bin/sail'
 alias pn='pnpm'
 alias vf='vim $(fzf)'
+# 대화형으로 여는 Claude 세션만 Fable 로 띄운다 (해석은 Fable · 실행은 Opus, 2026-12-05 사용자 결정).
+# settings.json 의 model (opus) 은 claude -p · SDK 세션이 쓰므로 그대로 두고, 아래 경우는 붙이지 않는다:
+# --model 이 이미 있음 · -p/--print 와 그 꼴 · 하위 명령 (claude --help 의 Commands, 2.1.337) · 버전 · 도움말 ·
+# 재개 (--resume/-c — 대화가 저장된 모델을 따른다) · 백그라운드 (--bg) · 입출력이 터미널이 아님.
+# tmux 의 zsh -c 처럼 .zshrc 를 읽지 않는 셸에서는 이 함수가 없다 — 그런 실행 명령에는 --model 을 직접 쓴다
+_claudeSubcommands=(accept-program agents attach auth auto-mode config doctor gateway import install logs mcp
+    plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade)
+_claudeWantsFable() {
+    [[ -t 0 && -t 1 ]] || return 1
+    [[ $# -gt 0 && "$1" != -* ]] && (( ${_claudeSubcommands[(Ie)$1]} )) && return 1
+
+    local arg
+    for arg in "$@"; do
+        case "${arg}" in
+            --) break ;;
+            --model | --model=* | -p | --print | --output-format* | --input-format* | -v | --version | -h | --help \
+                | -r | --resume | --resume=* | -c | --continue | --from-pr* | --teleport* | --bg) return 1 ;;
+        esac
+    done
+
+    return 0
+}
+claude() {
+    if _claudeWantsFable "$@"; then
+        command claude --model fable "$@"
+        return
+    fi
+
+    command claude "$@"
+}
 # 장비별 Claude 설정 (dotfiles 밖) 이 있으면 --settings 로 덧붙인다 — ~/.claude/settings.local.json 은 사용자 수준에서 읽히지 않는다 (2.1.310 시험)
 claudeTeam() {
     local machineSettings="${XDG_CONFIG_HOME:-${HOME}/.config}/claude/machine.json"

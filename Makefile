@@ -117,6 +117,7 @@ LINKS_SINGLE := \
     scripts/machine-check-scheduled.sh:.local/bin/dotfiles-machine-check \
     scripts/dotfiles-auto-update.sh:.local/bin/dotfiles-auto-update \
     scripts/sleepguard-toggle.sh:.local/bin/sleepguard \
+    scripts/fable-pause.sh:.local/bin/fable \
     scripts/mcp-lazy.mjs:.local/bin/mcp-lazy \
     scripts/mcp-secret-env.sh:.local/bin/mcp-secret-env \
     mcp/dbhub-pg-readonly.toml:.config/dbhub/pg-readonly.toml \

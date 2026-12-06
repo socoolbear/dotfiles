@@ -119,8 +119,27 @@ _claudeWantsFable() {
 
     return 0
 }
+# Fable 쉼 (fable off — scripts/fable-pause.sh) 이 켜져 있으면 끝나는 epoch 초를 출력하고 0. 깨진 파일은 꺼짐
+_claudeFablePausedUntil() {
+    local pauseFile="${CLAUDE_FABLE_PAUSE_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/fable-paused-until}"
+    local until=""
+
+    [[ -r "${pauseFile}" ]] || return 1
+    { IFS= read -r until || [[ -n "${until}" ]]; } < "${pauseFile}" 2>/dev/null
+    [[ "${until}" =~ '^[0-9]+$' ]] || return 1
+    (( until > $(date +%s) )) || return 1
+    print -r -- "${until}"
+}
 claude() {
+    local pausedUntil
+
     if _claudeWantsFable "$@"; then
+        if pausedUntil=$(_claudeFablePausedUntil); then
+            print -u2 "Fable 쉼 ($(date -r "${pausedUntil}" '+%H:%M') 까지) — Opus 로 띄웁니다 · 끝내려면 fable on"
+            command claude --model opus "$@"
+            return
+        fi
+
         command claude --model fable "$@"
         return
     fi

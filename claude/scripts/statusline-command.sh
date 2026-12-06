@@ -210,6 +210,18 @@ if [[ -n "${model}" ]]; then
   parts+=("${YELLOW}${model}${RESET}")
 fi
 
+# 12-1. Fable 쉼 (fable off — scripts/fable-pause.sh) 이 켜져 있으면 끝나는 시각. 새 세션이 Opus 로 뜨는 동안임을 알린다
+fable_pause_file="${CLAUDE_FABLE_PAUSE_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/fable-paused-until}"
+fable_paused_until=""
+
+if [[ -r "${fable_pause_file}" ]]; then
+  { IFS= read -r fable_paused_until || true; } < "${fable_pause_file}" 2>/dev/null || true
+fi
+
+if [[ "${fable_paused_until}" =~ ^[0-9]+$ ]] && (( fable_paused_until > $(date +%s) )); then
+  parts+=("${YELLOW}Fable쉼~$(date -r "${fable_paused_until}" '+%H:%M')${RESET}")
+fi
+
 # 13. 세션 링크 (세션을 띄운 쪽이 STATUSLINE_LINK_URL 을 넣었을 때만, 예: taskspace task-intake 가 workflow.md §8 명령으로 띄운 태스크 세션)
 # 표시 문자열은 URL 의 마지막 경로 (…/browse/PROJ-123 → PROJ-123). OSC 8 하이퍼링크라 Cmd+클릭으로 연다
 link_url="${STATUSLINE_LINK_URL:-}"

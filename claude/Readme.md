@@ -30,7 +30,7 @@
   - 세션 시작 훅 `claude/scripts/hook-env-check.sh` 가 훅과 같은 PATH 에서 `node --version` 이 실패하면 경고를 띄우고 모델에게 첫 답에서 알리게 한다 (막지는 않음)
   - 장비 점검 (`machine.sh` §7) 이 짧은 PATH 의 `zsh -c` · `zsh -lc` 에서 node 를 못 찾으면 FAIL
 - 비밀 파일 보호는 끈다 — `~/.cc-safety-net/policy.json` 에 `{"version": 1, "secret_protection": {"enabled": false}}`. 켜 두면 `.env` 읽기·수정 (`op inject` 포함) 이 막힌다. 가드가 심링크 정책 파일을 거부해 dotfiles 밖 로컬 파일로 둔다
-- 새 장비: `make sync` 는 마켓플레이스를 등록하지 않으므로 먼저 `claude plugin marketplace add kenryu42/cc-marketplace` (이 명령은 `settings.json` 키 순서를 바꾸고 `autoUpdate` 를 지우니 실행 뒤 `git checkout claude/settings.json`), 그다음 `make sync`, 위 `policy.json` 작성 (폴더 700 · 파일 600)
+- 새 장비: `make sync` 는 마켓플레이스를 등록하지 않는다. `make fresh` 뒤 `scripts/harness-reset.sh apply` 가 `settings.json` 에 선언된 마켓플레이스 등록 · 설치와 위 `policy.json` 작성 (없을 때만, 깔린 판이 검토한 2.8.1 일 때만 — 폴더 700 · 파일 600) 을 한다 (`settings.json` 은 떠 두었다 되돌려 손볼 것 없음). 판이 다르거나 정책 파일이 링크면 만들지 않고 경고하니 그때만 손으로
 - 알려진 문제 (v2.8.1): 현재 폴더·저장소 루트에 대한 `rm -rf` 는 `rm.git-metadata` 로 판정되지만 메시지를 만들다 오류가 나서 화면에는 `analysis.failed-closed` 로 보인다 (막히는 결과는 맞고, 기록에는 원래 규칙이 남는다)
 - 기록: `~/.cc-safety-net/logs/<cwd>/<YYYY-MM>/<UTC 날짜>-<세션>.jsonl` 에 Bash 판정이 허용·차단 모두 남는다 (비밀 값 가림, 30일 보관, 로컬만)
 - 11-28 판단: 아래로 차단 목록을 뽑아 한 건씩 "평소 하려던 일을 막았는가 (잘못 막음)" 를 본다. 잘못 막은 건이 규칙 하나에 몰리면 그 규칙만 끄고 (`policy.json` 의 `destructive_command_protection.overrides` 에 `"<규칙>": "off"`), 여러 규칙에 걸쳐 주에 3건을 넘거나 막혀서 일이 멈춘 적이 있으면 뺀다

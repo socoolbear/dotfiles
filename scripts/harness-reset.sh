@@ -6,15 +6,23 @@
 # 회사 workspace 는 이 스크립트 apply 로만 받는다 (먼저 손으로 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킨다).
 #
 # 사용:
-#   harness-reset.sh apply [--ref <브랜치>] [--dry-run]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
-#   harness-reset.sh rollback <archive> [--dry-run]       apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
-#   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다
+#   harness-reset.sh apply [--ref <브랜치>] [--dry-run] [--yes]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
+#   harness-reset.sh rollback <archive> [--dry-run]               apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
+#   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다. 사전 점검은 실제 실행과 같게 돈다 (git fetch 포함)
 #              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다)
+#   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다 (표준입력이 터미널이 아니면 원래 묻지 않는다)
 # Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
+# 다른 장비에서는 저장소를 먼저 받지 않고 원격 판의 스크립트만 꺼내 돌린다 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다).
+# bash <(git show …) 꼴은 쓰지 않는다 — 시작할 때 자신을 복사하는데 그 꼴은 빈 파일이 복사된다:
+#   f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
+# 사전 점검만 보려면 apply --dry-run, 적용 뒤 점검만 다시 보려면 apply 를 다시 돌린다 (할 일이 없으면 점검만 돈다)
+#
 # apply 의 순서 — 단계마다 지금 상태를 먼저 보고, 이미 끝났으면 건너뛴다 (실패한 뒤 다시 돌리면 남은 것만 한다)
-#   1 사전 점검 · 자동 갱신 잠금   2 백업   3 dotfiles 브랜치   4 개인 마켓플레이스 · 남길 플러그인   5 make sync
-#   6 걷어냄   7 회사 workspace pull · 옮긴 스킬 정리   8 확인   9 잠금 풀고 사람이 볼 항목
+#   1 사전 점검 (막음 · 경고 · 정보를 모아 한 번에. 막히면 아무것도 바꾸지 않고 rc 1, 경고가 있으면 터미널에서 한 번 묻는다) · 자동 갱신 잠금
+#   2 백업   3 dotfiles 브랜치   4 개인 마켓플레이스 · 남길 플러그인 · cc-safety-net 정책 파일   5 make sync   6 걷어냄
+#   7 회사 workspace pull · 옮긴 스킬 정리 · taskspace 워크스페이스 점검 (알리기만)   8 확인 · 장비 점검 (machine.sh · doctor.sh — 남은 FAIL · WARN 은 경고)
+#   9 잠금 풀고 사람이 볼 항목
 #
 # settings.json 지키기 — ~/.claude/settings.json 은 dotfiles 파일로 가는 링크인데 `claude plugin` 명령이 이 파일을 다시 쓴다
 # (marketplace remove 는 enabledPlugins 항목까지 지운다). 그런 명령을 묶어 돌리기 전에 떠 두고 끝나면 (실패 · 중단 때도) 되돌린다.
@@ -23,6 +31,7 @@
 # 마켓플레이스 선언이 없다), 다른 범위에 선언이 남으면 등록을 두고 선언만 지운다. 범위 없이 $HOME 에서 돌리면 등록 · 설치 · 데이터까지 지운다 (2.1.334 사전 시험)
 #
 # 시험용으로 바꿀 수 있는 경로: HOME · DOTFILES_DIR · WORKSPACE_DIR · CLAUDE_CONFIG_DIR · XDG_CONFIG_HOME · HARNESS_RESET_BACKUP_DIR · HARNESS_RESET_HOST
+#   HARNESS_RESET_TASKSPACES — 점검할 taskspace 워크스페이스 (콜론으로 나눔, 기본 ~/code/personal. 회사 workspace 자신 · 그 바로 아래 폴더는 늘 본다)
 # 로그: ~/.local/state/harness-reset/<날짜>.log (dry-run 은 표준출력만)
 
 set -euo pipefail
@@ -57,6 +66,17 @@ readonly LOCK="${HOME}/.local/state/dotfiles-update/lock"
 readonly AUTO_UPDATE_STATUS="${HOME}/.local/state/dotfiles-update/status"
 HOST="${HARNESS_RESET_HOST:-$(scutil --get LocalHostName 2>/dev/null || hostname -s)}"
 readonly HOST
+readonly TASKSPACES="${HARNESS_RESET_TASKSPACES:-${HOME}/code/personal}"
+readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
+
+# 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다
+readonly SAFETY_NET="cc-safety-net@cc-marketplace"
+readonly SAFETY_NET_REVIEWED="2.8.1"
+readonly SAFETY_NET_POLICY="${HOME}/.cc-safety-net/policy.json"
+readonly SAFETY_NET_POLICY_JSON='{"version": 1, "secret_protection": {"enabled": false}}'
+
+# 짧은 PATH (launchd · 터미널 앱이 띄운 비대화형 셸) 에서 안전 훅이 node 를 찾는 경로 — zsh/zshenv 가 mise shims 를 넣는다
+readonly SHORT_PATH="${HOME}/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"
 
 #--------------------------------------------------------------------------
 # 목록 — 다음 정리 때는 여기만 고친다
@@ -153,26 +173,40 @@ BACKUP_PATHS=(
 #--------------------------------------------------------------------------
 
 DRY_RUN=""
+ASSUME_YES=""
 COMMAND=""
 REF=""
+TARGET=""
+SETTINGS_TREE=""
 ARCHIVE=""
 ARCHIVE_MADE=""
 ROLLBACK_TREE=""
 SETTINGS_SAVED=""
 SETTINGS_LINK=""
+SETTINGS_TRACKED=""
 LOCK_HELD=""
+RUN_STARTED=""
+POLICY_CREATED=""
+PREFLIGHT_REPORT=""
 WARNINGS=()
+TOP_ALERTS=()
 
 usage() {
     cat <<'EOF'
 하네스 reset — 장비마다 하는 단계를 명령 하나로 한다.
 
-  harness-reset.sh apply [--ref <브랜치>] [--dry-run]
-      백업 → dotfiles 브랜치 → 개인 마켓플레이스 · 남길 플러그인 → make sync → 걷어냄 → 회사 workspace pull → 확인
+  harness-reset.sh apply [--ref <브랜치>] [--dry-run] [--yes]
+      사전 점검 → 백업 → dotfiles 브랜치 → 개인 마켓플레이스 · 남길 플러그인 → make sync → 걷어냄
+      → 회사 workspace pull · taskspace 점검 → 확인 · 장비 점검 → 사람이 볼 항목
       --ref 가 없으면 dotfiles · 개인 마켓플레이스를 기본 브랜치로 맞춘다
+      사전 점검에서 막히면 아무것도 바꾸지 않고 rc 1. 사전 점검만 보려면 --dry-run
   harness-reset.sh rollback <archive> [--dry-run]
       apply 가 만든 백업 (~/backup_dotfiles/harness-<날짜>-<장비>.tar.gz) 으로 옛 하네스에 돌린다
   --dry-run  상태를 읽기만 하고 할 일을 출력한다 (잠금 · 백업 · 로그 파일도 만들지 않는다)
+  --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다
+
+다른 장비에서 (저장소를 먼저 받지 않고 원격 판의 스크립트로):
+  f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
 
 회사 workspace 는 이 스크립트 apply 로만 받는다 (먼저 손으로 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킨다).
 EOF
@@ -314,6 +348,8 @@ releaseLock() {
 
 startLog() {
     mkdir -p "${STATE_DIR}"
+    # 사전 점검은 로그 파일보다 앞에서 돌았으므로 화면에 낸 결과를 로그에만 먼저 적는다
+    [[ -z "${PREFLIGHT_REPORT}" ]] || printf '(%s 사전 점검 결과)\n%s' "$(date '+%Y-%m-%d %H:%M:%S')" "${PREFLIGHT_REPORT}" >>"${LOG}"
     exec > >(tee -a "${LOG}") 2>&1
     say "===== $(date '+%Y-%m-%d %H:%M:%S') ${COMMAND} ${REF:+--ref ${REF} }${ARCHIVE} (장비 ${HOST}) ====="
 }
@@ -325,7 +361,8 @@ onExit() {
     restoreSettings || true
     releaseLock || true
 
-    if (( status != 0 )) && [[ -z "${DRY_RUN}" && -n "${COMMAND}" ]]; then
+    # 사전 점검에서 멈춘 것은 아무것도 바꾸지 않았으므로 이어서 · 되돌리기 안내를 내지 않는다
+    if (( status != 0 )) && [[ -z "${DRY_RUN}" && -n "${RUN_STARTED}" ]]; then
         local script="${HARNESS_RESET_ORIGIN:-${BASH_SOURCE[0]}}"
 
         say ""
@@ -347,7 +384,9 @@ guardSettings() {
 
     SETTINGS_SAVED=$(makeTempFile)
     SETTINGS_LINK=""
+    SETTINGS_TRACKED=""
     [[ -L "${SETTINGS}" ]] && SETTINGS_LINK=$(readlink "${SETTINGS}")
+    [[ -L "${SETTINGS}" && "${SETTINGS}" -ef "${DOTFILES_SETTINGS}" ]] && SETTINGS_TRACKED=1
     cat "${SETTINGS}" >"${SETTINGS_SAVED}"
 }
 
@@ -361,13 +400,16 @@ restoreSettings() {
         say "  settings.json 링크를 되살림 (→ ${SETTINGS_LINK})"
     fi
 
-    if ! cmp -s "${SETTINGS_SAVED}" "${SETTINGS}"; then
+    # 내용은 떠 둘 때 dotfiles 파일로 가는 링크였을 때만 되돌린다. 실파일 (빈 홈의 plugin install · Claude Code 를 먼저 쓴 장비) 은
+    # make sync 가 링크로 바꾸는 것이 맞는 결과라, 되돌리면 새 링크를 통해 dotfiles 의 settings.json 을 덮어 저장소가 더러워진다
+    if [[ -n "${SETTINGS_TRACKED}" ]] && ! cmp -s "${SETTINGS_SAVED}" "${SETTINGS}"; then
         cat "${SETTINGS_SAVED}" >"${SETTINGS}"
         say "  settings.json 을 명령 전 내용으로 되돌림"
     fi
 
     rm -f "${SETTINGS_SAVED}"
     SETTINGS_SAVED=""
+    SETTINGS_TRACKED=""
 }
 
 #--------------------------------------------------------------------------
@@ -379,30 +421,47 @@ dotfilesStatus() {
     git -C "${DOTFILES_DIR}" --no-optional-locks status --porcelain
 }
 
+# 인자: 저장소. origin 의 기본 브랜치 — origin/HEAD, 없으면 main · master 중 있는 것 (dotfiles-auto-update.sh 의 defaultBranch 와 같은 순서).
+# 못 찾으면 빈 값 (가정하지 않는다 — origin/HEAD 가 없는 main 저장소를 master 로 보고 조용히 안 받던 결함)
 defaultBranchOf() {
-    local branch
+    local repo=$1
+    local head candidate
 
-    branch=$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
-    branch=${branch#origin/}
-    printf '%s\n' "${branch:-master}"
+    if head=$(git -C "${repo}" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+        printf '%s\n' "${head#origin/}"
+        return 0
+    fi
+
+    for candidate in main master; do
+        if git -C "${repo}" rev-parse --verify --quiet "refs/remotes/origin/${candidate}" >/dev/null; then
+            printf '%s\n' "${candidate}"
+            return 0
+        fi
+    done
 }
 
 currentBranchOf() {
     git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null || true
 }
 
+# 설치 여부 · 기록은 사용자 범위만 본다 — 제거 · 설치를 --scope user 로 하므로 다른 범위에만 있는 것은 건드리지 않는다 (scope 없는 옛 기록은 사용자 범위)
 isPluginInstalled() {
     [[ -f "${INSTALLED}" ]] || return 1
-    jq -e --arg id "$1" '(.plugins[$id] // []) | length > 0' "${INSTALLED}" >/dev/null
+    jq -e --arg id "$1" '(.plugins[$id] // []) | map(select((.scope // "user") == "user")) | length > 0' "${INSTALLED}" >/dev/null
 }
 
 # 인자: 플러그인 id, 필드 — 사용자 범위 설치 기록의 값
 installedField() {
     [[ -f "${INSTALLED}" ]] || return 0
     jq -r --arg id "$1" --arg field "$2" '
-        [.plugins[$id][]?] as $entries
-        | (($entries | map(select(.scope == "user")) | last) // ($entries | last))
-        | (.[$field] // empty)' "${INSTALLED}"
+        [.plugins[$id][]? | select((.scope // "user") == "user")] | last
+        | (.[$field]? // empty)' "${INSTALLED}"
+}
+
+# 인자: 플러그인 id — 사용자 범위가 아닌 설치 기록마다 "범위<탭>프로젝트 경로"
+otherScopeInstalls() {
+    [[ -f "${INSTALLED}" ]] || return 0
+    jq -r --arg id "$1" '.plugins[$id][]? | select((.scope // "user") != "user") | [.scope, (.projectPath // "")] | @tsv' "${INSTALLED}"
 }
 
 isMarketplaceKnown() {
@@ -467,29 +526,50 @@ pluginDataDir() {
 # 1 사전 점검 · 잠금
 #--------------------------------------------------------------------------
 
-checkTools() {
-    local tool missing=()
+# 없는 명령을 공백으로 나눠 출력한다
+missingTools() {
+    local tool missing=""
 
     for tool in claude jq git make tar; do
-        command -v "${tool}" >/dev/null 2>&1 || missing+=("${tool}")
+        command -v "${tool}" >/dev/null 2>&1 || missing="${missing:+${missing} }${tool}"
     done
 
-    (( ${#missing[@]} == 0 )) || die "명령이 없습니다: ${missing[*]}"
-    git -C "${DOTFILES_DIR}" rev-parse --git-dir >/dev/null 2>&1 || die "dotfiles 저장소가 없습니다: ${DOTFILES_DIR}"
+    printf '%s\n' "${missing}"
+}
 
-    # 시험 세션처럼 CLAUDE_CONFIG_DIR 이 다른 곳이면 플러그인은 그 폴더, ~/.config · ~/.codex · ~/.local 은 실제 홈이 대상이 되어 섞인다
-    if [[ -n "${CLAUDE_CONFIG_DIR:-}" && "${CLAUDE_CONFIG_DIR%/}" != "${HOME}/.claude" ]]; then
+isDotfilesRepo() {
+    git -C "${DOTFILES_DIR}" rev-parse --git-dir >/dev/null 2>&1
+}
+
+# 시험 세션처럼 CLAUDE_CONFIG_DIR 이 다른 곳이면 플러그인은 그 폴더, ~/.config · ~/.codex · ~/.local 은 실제 홈이 대상이 되어 섞인다
+isForeignConfigDir() {
+    [[ -n "${CLAUDE_CONFIG_DIR:-}" && "${CLAUDE_CONFIG_DIR%/}" != "${HOME}/.claude" ]]
+}
+
+checkTools() {
+    local missing
+
+    missing=$(missingTools)
+    [[ -z "${missing}" ]] || die "명령이 없습니다: ${missing}"
+    isDotfilesRepo || die "dotfiles 저장소가 없습니다: ${DOTFILES_DIR}"
+
+    if isForeignConfigDir; then
         die "CLAUDE_CONFIG_DIR (${CLAUDE_CONFIG_DIR}) 이 ~/.claude 가 아닙니다 — 그 변수 없이 터미널에서 다시 실행하세요"
     fi
 }
 
-# rollback 이 settings 의 개인 마켓플레이스 source 에 적은 ref 하나만 더러운 것이면 그것만 지운다 (나머지 변경은 사람이 정리)
+# 인자: dotfiles 의 status --porcelain — rollback 이 settings 의 개인 마켓플레이스 source 에 적은 ref 하나만 더러운 것인가
+isOnlyRollbackRef() {
+    [[ "$1" == " M claude/settings.json" ]] || return 1
+    jq -e --arg name "${MARKETPLACE}" --arg tag "${TAG}" '.extraKnownMarketplaces[$name].source.ref == $tag' "${DOTFILES_SETTINGS}" >/dev/null 2>&1
+}
+
+# rollback 이 적은 ref 하나만 더러운 것이면 그것만 지운다 (나머지 변경은 사람이 정리)
 clearRollbackRef() {
     local dirty=$1
     local edited
 
-    [[ "${dirty}" == " M claude/settings.json" ]] || return 1
-    jq -e --arg name "${MARKETPLACE}" --arg tag "${TAG}" '.extraKnownMarketplaces[$name].source.ref == $tag' "${DOTFILES_SETTINGS}" >/dev/null 2>&1 || return 1
+    isOnlyRollbackRef "${dirty}" || return 1
 
     say "  되돌리기가 settings 에 적은 마켓플레이스 ref (${TAG}) 를 지운다"
     [[ -z "${DRY_RUN}" ]] || return 0
@@ -542,6 +622,273 @@ lockAutoUpdate() {
 }
 
 #--------------------------------------------------------------------------
+# 1 사전 점검 — apply 의 맨 앞 (잠금 · 백업 · 로그 파일보다 앞). dry-run 도 같은 함수가 돈다.
+# 파일을 고치지 않는다 (dotfiles git fetch 만 한다). 결과를 모아 한 번에 출력하고, 막는 것이 있으면 rc 1
+#--------------------------------------------------------------------------
+
+PRE_BLOCKS=()
+PRE_CAUTIONS=()
+PRE_INFOS=()
+
+addBlock() {
+    PRE_BLOCKS+=("$*")
+}
+
+addCaution() {
+    PRE_CAUTIONS+=("$*")
+}
+
+addInfo() {
+    PRE_INFOS+=("$*")
+}
+
+# 사전 점검 결과 줄 — 화면에 내고, 로그를 시작할 때 로그에도 적게 모아 둔다
+report() {
+    printf '%s\n' "$*"
+    PREFLIGHT_REPORT+="$*"$'\n'
+}
+
+# 짧은 PATH 의 비대화형 셸에서 node 가 도는가 — 안전 훅이 보는 것은 그 세션 PATH 의 node 뿐이다 (workstyle require-safety-runtime.sh)
+isNodeOnShortPath() {
+    env -i HOME="${HOME}" PATH="${SHORT_PATH}" /bin/sh -c 'node --version' </dev/null >/dev/null 2>&1
+}
+
+isPythonWorking() {
+    python3 -c 'print(1)' </dev/null >/dev/null 2>&1
+}
+
+# 자동 갱신 잠금을 쥔 살아 있는 pid (없으면 1)
+autoUpdateHolder() {
+    local holder
+
+    holder=$(cat "${LOCK}/pid" 2>/dev/null || true)
+    [[ -n "${holder}" ]] && kill -0 "${holder}" 2>/dev/null || return 1
+    printf '%s\n' "${holder}"
+}
+
+isLoggedIn() {
+    (cd "${HOME}" && claude auth status </dev/null >/dev/null 2>&1)
+}
+
+# 명령 · 설정 폴더 · node · python3 · dotfiles 위치 — git · jq 없이도 보는 것
+preflightEnvironment() {
+    local missing
+
+    missing=$(missingTools)
+    [[ -z "${missing}" ]] || addBlock "명령이 없다: ${missing}"
+    isDotfilesRepo || addBlock "dotfiles 저장소가 없다: ${DOTFILES_DIR}"
+
+    if isForeignConfigDir; then
+        addBlock "CLAUDE_CONFIG_DIR (${CLAUDE_CONFIG_DIR}) 이 ~/.claude 가 아니다 — 그 변수 없이 터미널에서 다시 실행"
+    fi
+
+    if ! isNodeOnShortPath; then
+        if command -v node >/dev/null 2>&1; then
+            addCaution "짧은 PATH 에서 node 를 못 찾는다 — Slack 봇 · 터미널 앱이 띄운 세션에서 안전 훅이 모든 도구 호출을 막는다: make -C ${DOTFILES_DIR} mise"
+        else
+            addBlock "node 가 어디에도 없다 (짧은 PATH 의 mise shims · 지금 셸) — 새 구성의 안전 훅이 모든 도구 호출을 막는다: make -C ${DOTFILES_DIR} mise 뒤 다시 실행"
+        fi
+    fi
+
+    isPythonWorking || addCaution "python3 가 돌지 않는다 — 결정 기록 · Fable 쉼 자동 켜기가 안 돈다 (Xcode CLT 또는 brew 의 python)"
+
+    if [[ "${DOTFILES_DIR}" != "${HOME}/.dotfiles" ]]; then
+        addCaution "dotfiles 가 ~/.dotfiles 가 아니다 (${DOTFILES_DIR}) — settings 가 그 경로로 고정한 ysk-midturn mod 가 실리지 않는다"
+    fi
+}
+
+# dotfiles 깨끗함 · 원격 · 대상 브랜치 · 개인 마켓플레이스 원격. git fetch 는 작업 트리를 바꾸지 않아 dry-run 도 한다 (1Password 승인 창이 여기서 뜬다)
+preflightRemotes() {
+    local dirty
+    local refs=(HEAD)
+
+    dirty=$(dotfilesStatus)
+
+    if [[ -n "${dirty}" ]] && ! isOnlyRollbackRef "${dirty}"; then
+        addBlock "${DOTFILES_DIR} 에 미커밋 · 미추적 변경이 있다 — 정리한 뒤 다시 실행: $(tr '\n' ' ' <<<"${dirty}")"
+    fi
+
+    git -C "${DOTFILES_DIR}" fetch --quiet --tags origin || addBlock "dotfiles 원격을 받지 못했다 (git fetch) — 네트워크 · SSH (1Password 승인) 를 확인"
+    TARGET=${REF:-$(defaultBranchOf "${DOTFILES_DIR}")}
+    SETTINGS_TREE="origin/${TARGET}"
+
+    if [[ -z "${TARGET}" ]]; then
+        addBlock "dotfiles 원격의 기본 브랜치를 찾지 못했다 (origin/HEAD · main · master 없음) — --ref 로 지정"
+    elif ! git -C "${DOTFILES_DIR}" rev-parse --verify --quiet "refs/remotes/origin/${TARGET}" >/dev/null; then
+        addBlock "dotfiles 원격에 ${TARGET} 브랜치가 없다 — push 를 확인"
+    elif ! isNewTree "${TARGET}"; then
+        addBlock "원격 dotfiles 의 ${TARGET} 가 아직 옛 구성이다 (claude/CLAUDE.md 가 있거나 harness-reset.sh 가 없음) — push 를 확인"
+    fi
+
+    [[ -z "${REF}" ]] || refs=("refs/heads/${REF}" "refs/tags/${REF}")
+
+    if ! git ls-remote --exit-code "${MARKETPLACE_URL}" "${refs[@]}" >/dev/null 2>&1; then
+        addBlock "개인 마켓플레이스 원격 (${MARKETPLACE_URL}) 에서 ${REF:-HEAD} 를 조회하지 못했다 — 네트워크 · push 를 확인"
+    fi
+}
+
+# 자동 갱신 · 로그인 · 회사 workspace · 사용자 범위가 아닌 설치
+preflightMachine() {
+    local holder branch current id scope project
+
+    if holder=$(autoUpdateHolder); then
+        addBlock "자동 갱신이 지금 돌고 있다 (pid ${holder}) — 끝난 뒤 다시 실행"
+    fi
+
+    isLoggedIn || addCaution "Claude 로그인이 안 돼 있다 (claude auth status) — 적용은 되지만 새 세션을 열려면 로그인"
+
+    if isWorkspacePresent; then
+        branch=$(defaultBranchOf "${WORKSPACE_DIR}")
+        current=$(currentBranchOf "${WORKSPACE_DIR}")
+
+        if [[ -z "${branch}" || "${current}" != "${branch}" ]]; then
+            addCaution "회사 workspace 가 기본 브랜치 (${branch:-모름}) 가 아닌 '${current:-detached}' 다 — 7단계에서 받지 못한다"
+        elif [[ -n "$(git -C "${WORKSPACE_DIR}" --no-optional-locks status --porcelain --untracked-files=no)" ]]; then
+            addCaution "회사 workspace 에 미커밋 변경이 있다 — 7단계에서 받지 못할 수 있다"
+        fi
+    fi
+
+    for id in "${KEEP_PLUGINS[@]}" "${REMOVE_PLUGINS[@]}"; do
+        while IFS=$'\t' read -r scope project; do
+            [[ -n "${scope}" ]] || continue
+            addCaution "${id} 가 ${scope} 범위로 깔려 있다${project:+ (${project})} — 이 스크립트는 사용자 범위만 다루므로 두었다. 그 프로젝트에서 직접"
+        done < <(otherScopeInstalls "${id}")
+    done
+}
+
+# 지금 상태를 한 줄로 — 옛 하네스 장비 / 새 장비 / 이미 적용됨 / 반쯤 적용됨
+describeState() {
+    local id name ref branch kind
+    local keep=0 plugins=0 marketplaces=0 servers=0
+
+    for id in "${KEEP_PLUGINS[@]}"; do
+        if isPluginInstalled "${id}"; then
+            keep=$((keep + 1))
+        fi
+    done
+
+    for id in "${REMOVE_PLUGINS[@]}"; do
+        if isPluginInstalled "${id}"; then
+            plugins=$((plugins + 1))
+        fi
+    done
+
+    for name in "${REMOVE_MARKETPLACES[@]}"; do
+        if isMarketplaceKnown "${name}"; then
+            marketplaces=$((marketplaces + 1))
+        fi
+    done
+
+    for name in "${REMOVE_MCP[@]}"; do
+        if isMcpPresent "${name}"; then
+            servers=$((servers + 1))
+        fi
+    done
+
+    ref=$(marketplaceRef)
+    branch=$(currentBranchOf "${DOTFILES_DIR}")
+
+    if (( plugins + marketplaces + servers > 0 )); then
+        kind="옛 하네스 장비"
+    elif (( keep == ${#KEEP_PLUGINS[@]} )) && [[ "${ref}" == "${REF}" && "${branch}" == "${TARGET}" ]]; then
+        kind="이미 적용됨 (할 일이 없으면 점검만 돈다)"
+    elif (( keep == 0 )) && [[ "${ref}" == "-" ]]; then
+        kind="새 장비"
+    else
+        kind="반쯤 적용됨 (남은 것만 한다)"
+    fi
+
+    [[ "${ref}" != "-" ]] || ref="등록 없음"
+    printf 'dotfiles %s · %s ref %s · 남길 플러그인 %d/%d · 걷어낼 플러그인 %d · 마켓플레이스 %d · MCP %d → %s\n' \
+        "${branch:-detached}" "${MARKETPLACE}" "${ref:-없음}" "${keep}" "${#KEEP_PLUGINS[@]}" "${plugins}" "${marketplaces}" "${servers}" "${kind}"
+}
+
+preflightInfo() {
+    local sessions count=0
+
+    addInfo "장비 ${HOST} · $(uname -m) · macOS $(sw_vers -productVersion 2>/dev/null || echo '?') · Claude Code $(claude --version </dev/null 2>/dev/null || echo '?') · Homebrew $(brew --prefix 2>/dev/null || echo 없음) · tmux $(command -v tmux >/dev/null 2>&1 && echo 있음 || echo 없음)"
+
+    if isWorkspacePresent; then
+        addInfo "회사 workspace 있음 (${WORKSPACE_DIR})"
+    else
+        addInfo "회사 workspace 없음 — 7단계 건너뜀"
+    fi
+
+    addInfo "$(describeState)"
+    sessions=$(listRunningSessions)
+    [[ -z "${sessions}" ]] || count=$(grep -c . <<<"${sessions}")
+    addInfo "떠 있는 Claude 세션 ${count}개"
+}
+
+printPreflight() {
+    local line
+
+    report ""
+    report "== 1/9 사전 점검"
+
+    for line in ${PRE_INFOS[@]+"${PRE_INFOS[@]}"}; do
+        report "  ${line}"
+    done
+
+    if (( ${#PRE_BLOCKS[@]} > 0 )); then
+        report "  막음 ${#PRE_BLOCKS[@]}건 — 아무것도 바꾸지 않고 멈춘다:"
+
+        for line in "${PRE_BLOCKS[@]}"; do
+            report "    x ${line}"
+        done
+    fi
+
+    if (( ${#PRE_CAUTIONS[@]} > 0 )); then
+        report "  경고 ${#PRE_CAUTIONS[@]}건 — 계속할 수 있음:"
+
+        for line in "${PRE_CAUTIONS[@]}"; do
+            report "    ! ${line}"
+        done
+    fi
+
+    (( ${#PRE_BLOCKS[@]} + ${#PRE_CAUTIONS[@]} > 0 )) || report "  막는 것 · 경고 없음"
+}
+
+# 경고가 있고 표준입력이 터미널이며 --yes 가 없을 때만 한 번 묻는다. 터미널이 아니면 묻지 않고 진행하고 경고는 끝에 다시 낸다
+confirmCautions() {
+    local answer=""
+
+    (( ${#PRE_CAUTIONS[@]} > 0 )) || return 0
+    [[ -z "${DRY_RUN}" && -z "${ASSUME_YES}" && -t 0 ]] || return 0
+
+    read -r -p "경고 ${#PRE_CAUTIONS[@]}건을 두고 계속할까요? [y/N] " answer || true
+
+    case "${answer}" in
+        y | Y | yes | YES) return 0 ;;
+    esac
+
+    say "멈춤 — 아무것도 바꾸지 않았다"
+    exit 1
+}
+
+preflightApply() {
+    local line
+
+    preflightEnvironment
+
+    # git · jq · 저장소가 있어야 보는 것
+    if [[ -z "$(missingTools)" ]] && isDotfilesRepo; then
+        preflightRemotes
+        preflightMachine
+        preflightInfo
+    fi
+
+    printPreflight
+    (( ${#PRE_BLOCKS[@]} == 0 )) || die "사전 점검에서 ${#PRE_BLOCKS[@]}건이 막아 멈춥니다 — 아무것도 바꾸지 않았습니다"
+
+    for line in ${PRE_CAUTIONS[@]+"${PRE_CAUTIONS[@]}"}; do
+        WARNINGS+=("사전 점검: ${line}")
+    done
+
+    confirmCautions
+}
+
+#--------------------------------------------------------------------------
 # 2 백업
 #--------------------------------------------------------------------------
 
@@ -568,8 +915,11 @@ writeManifest() {
         say "~/.claude.json · plugins/*.json · LaunchAgents 는 기록용 (rollback 은 MCP 만 골라 되살린다)."
         say "config-claude/ 는 ~/.config/claude 링크가 가리키던 내용이다."
         say ""
+        # shellcheck disable=SC2088 # 안내 글 속 경로
+        say "~/.claude/settings.json 이 담겼으면 dotfiles 링크가 아니던 실파일이다 — 기록용 (rollback 은 되살리지 않는다)."
+        say ""
         say "## 담은 경로"
-        printf -- '- /%s\n' "$@"
+        (( $# == 0 )) || printf -- '- /%s\n' "$@"
     } >"${staging}/MANIFEST.md"
 
     local location
@@ -613,22 +963,28 @@ makeBackup() {
         [[ -e "${path}" || -L "${path}" ]] && members+=("${path#/}")
     done
 
+    # dotfiles 링크가 아닌 실파일 settings.json (Claude Code 를 먼저 쓴 장비) — 5단계 make sync 가 링크로 바꾸므로 기록으로 담는다
+    if [[ -f "${SETTINGS}" && ! -L "${SETTINGS}" ]]; then
+        members+=("${SETTINGS#/}")
+    fi
+
     final="${BACKUP_DIR}/harness-$(date +%Y-%m-%d)-${HOST}.tar.gz"
 
+    # 빈 배열 전개는 ${members[@]+...} 꼴로 — /bin/bash 3.2 는 set -u 에서 빈 "${members[@]}" 를 unbound 로 본다
     if [[ -n "${DRY_RUN}" ]]; then
         say "  [dry] 백업 만들기: ${final}"
-        printf '    /%s\n' "${members[@]}"
+        (( ${#members[@]} == 0 )) || printf '    /%s\n' "${members[@]}"
         say "    + ${PRIVATE_CONFIG_DIR} 의 내용 · MANIFEST.md · heads.txt · launchctl-list.txt"
         return 0
     fi
 
     mkdir -p "${BACKUP_DIR}"
     staging=$(makeTempDir)
-    writeManifest "${staging}" "${members[@]}"
+    writeManifest "${staging}" ${members[@]+"${members[@]}"}
     copyPrivateConfig "${staging}"
 
     # 임시 이름으로 쓴 뒤 바꾼다 — 반쪽 archive 를 "이미 있음" 으로 보지 않게
-    if ! (umask 077 && tar -czf "${final}.partial" -C "${staging}" . -C / "${members[@]}"); then
+    if ! (umask 077 && tar -czf "${final}.partial" -C "${staging}" . -C / ${members[@]+"${members[@]}"}); then
         rm -rf "${staging}"
         rm -f "${final}.partial"
         die "백업을 만들지 못했습니다 — 백업 없이 걷어내지 않습니다"
@@ -685,7 +1041,14 @@ registerMarketplace() {
 
     if [[ "${have}" == "${want}" ]]; then
         say "  ${MARKETPLACE} 는 이미 ref '${want:-없음}' 로 등록됨 — 갱신만"
-        runClaude plugin marketplace update "${MARKETPLACE}" || warn "${MARKETPLACE} 갱신 실패 — 지금 사본으로 이어감"
+
+        if ! runClaude plugin marketplace update "${MARKETPLACE}"; then
+            # apply 는 멈춘다 — 옛 사본 기준으로 "지금 판" 을 맞춘 뒤 옛 규칙 링크 · 옛 플러그인을 걷어내면 8단계에서 실패해 전역 규칙이 없는 장비가 된다.
+            # rollback 은 옛 링크 · 예약 작업을 되살리는 make sync 까지 가야 하므로 경고로 넘긴다
+            [[ "${COMMAND}" == rollback ]] || die "${MARKETPLACE} 갱신 실패 — 네트워크를 확인한 뒤 다시 실행하세요 (아직 걷어내기 전)"
+            warn "${MARKETPLACE} 갱신 실패 — 지금 사본으로 이어감"
+        fi
+
         return 0
     fi
 
@@ -700,12 +1063,31 @@ registerMarketplace() {
     restoreSettings
 }
 
-# settings 의 extraKnownMarketplaces 중 이 장비에 등록되지 않은 것을 등록한다 (개인 마켓플레이스는 registerMarketplace 가 맡음).
-# make sync 는 마켓플레이스를 등록하지 않아, 남길 플러그인의 마켓플레이스가 없는 장비는 설치에서 멈춘다
-registerDeclaredMarketplaces() {
-    local name source found=""
+# 맞출 트리의 claude/settings.json 내용 — 실제 실행은 이미 그 트리로 바꾼 dotfiles 파일, dry-run 은 아직 안 바꿨으므로 git 의 그 트리
+targetSettings() {
+    if [[ -n "${DRY_RUN}" && -n "${SETTINGS_TREE}" ]]; then
+        git -C "${DOTFILES_DIR}" show "${SETTINGS_TREE}:claude/settings.json" 2>/dev/null || echo '{}'
+        return 0
+    fi
 
-    [[ -f "${SETTINGS}" ]] || return 0
+    if [[ ! -f "${DOTFILES_SETTINGS}" ]]; then
+        echo '{}'
+        return 0
+    fi
+
+    cat "${DOTFILES_SETTINGS}"
+}
+
+isMarketplaceDeclared() {
+    targetSettings | jq -e --arg name "$1" '.extraKnownMarketplaces // {} | has($name)' >/dev/null
+}
+
+# settings 의 extraKnownMarketplaces 중 이 장비에 등록되지 않은 것을 등록한다 (개인 마켓플레이스는 registerMarketplace 가 맡음).
+# make sync 는 마켓플레이스를 등록하지 않아, 남길 플러그인의 마켓플레이스가 없는 장비는 설치에서 멈춘다.
+# 선언은 ~/.claude/settings.json 이 아니라 dotfiles 의 것 (3단계 뒤 새 트리 · rollback 은 옛 트리) 에서 읽는다 — make sync 전인 새 장비는 ~ 쪽 파일이 없다.
+# 등록하지 못한 것이 있으면 1 (나머지는 이어서 등록한다)
+registerDeclaredMarketplaces() {
+    local name source found="" failed=""
 
     while IFS=$'\t' read -r name source; do
         [[ -n "${name}" && -n "${source}" ]] || continue
@@ -713,45 +1095,101 @@ registerDeclaredMarketplaces() {
         isMarketplaceKnown "${name}" && continue
         found=1
         guardSettings
-        runClaude plugin marketplace add "${source}" --scope user
-    done < <(jq -r '.extraKnownMarketplaces // {} | to_entries[]
-        | [.key, (if .value.source.source == "github" then .value.source.repo else .value.source.url end)
-            + (if .value.source.ref then "#" + .value.source.ref else "" end)] | @tsv' "${SETTINGS}")
+        runClaude plugin marketplace add "${source}" --scope user || failed="${failed:+${failed} }${name}"
+    done < <(targetSettings | jq -r '.extraKnownMarketplaces // {} | to_entries[]
+        | [.key, (if .value.source.source == "github" then .value.source.repo
+                  elif .value.source.source == "directory" then .value.source.path
+                  else .value.source.url end)
+            + (if .value.source.ref then "#" + .value.source.ref else "" end)] | @tsv')
 
     restoreSettings
     [[ -n "${found}" ]] || say "  settings 에 적힌 다른 마켓플레이스는 모두 등록돼 있음"
+    [[ -z "${failed}" ]] || { say "  등록하지 못한 마켓플레이스: ${failed}"; return 1; }
 }
 
-# 인자: 플러그인 id... — 없으면 설치, 있는데 마켓플레이스의 지금 판이 아니면 update, 그래도 다르면 데이터를 두고 다시 깐다
+# 인자: 플러그인 id — 없으면 설치, 있는데 마켓플레이스의 지금 판이 아니면 update, 그래도 다르면 데이터를 두고 다시 깐다. 실패하면 1
+ensurePlugin() {
+    local id=$1
+
+    if ! isPluginInstalled "${id}"; then
+        runClaude plugin install "${id}" --scope user || return 1
+        return 0
+    fi
+
+    if isPluginCurrent "${id}"; then
+        say "  ${id}: 지금 판"
+        return 0
+    fi
+
+    runClaude plugin update "${id}" --scope user || true
+
+    if [[ -n "${DRY_RUN}" ]]; then
+        say "  [dry] (update 뒤에도 판이 다르면) claude plugin uninstall ${id} --keep-data → install"
+        return 0
+    fi
+
+    isPluginCurrent "${id}" && return 0
+    runClaude plugin uninstall "${id}" --scope user --keep-data || return 1
+    runClaude plugin install "${id}" --scope user || return 1
+}
+
+# 인자: 실패 때 (die · warn), 플러그인 id... — apply 는 멈추고, rollback 은 make sync 까지 가도록 경고로 넘긴다
 ensurePlugins() {
+    local onFail=$1
     local id
 
+    shift
     guardSettings
 
     for id in "$@"; do
-        if ! isPluginInstalled "${id}"; then
-            runClaude plugin install "${id}" --scope user
-            continue
-        fi
-
-        if isPluginCurrent "${id}"; then
-            say "  ${id}: 지금 판"
-            continue
-        fi
-
-        runClaude plugin update "${id}" --scope user || true
-
-        if [[ -n "${DRY_RUN}" ]]; then
-            say "  [dry] (update 뒤에도 판이 다르면) claude plugin uninstall ${id} --keep-data → install"
-            continue
-        fi
-
-        isPluginCurrent "${id}" && continue
-        runClaude plugin uninstall "${id}" --scope user --keep-data
-        runClaude plugin install "${id}" --scope user
+        ensurePlugin "${id}" && continue
+        [[ "${onFail}" == warn ]] || die "${id} 를 설치하지 못했습니다"
+        warn "${id} 를 설치하지 못했다 — 새 세션에서 /plugin 으로 직접"
     done
 
     restoreSettings
+}
+
+# ~/.cc-safety-net/policy.json (비밀 파일 보호 끄기) 이 없을 때만, 깔린 cc-safety-net 이 검토한 판일 때만 만든다 (claude/Readme.md).
+# 가드가 링크 정책 파일을 거부하므로 링크면 (끊긴 것 포함) 건드리지 않고 알린다. 판이 다르면 형식이 바뀌었을 수 있어 만들지 않는다
+ensureSafetyNetPolicy() {
+    local dir version
+
+    dir=$(dirname "${SAFETY_NET_POLICY}")
+
+    if [[ -L "${SAFETY_NET_POLICY}" ]]; then
+        warn "${SAFETY_NET_POLICY} 가 링크라 두었다 — 가드가 링크 정책 파일을 거부한다. 실파일로 바꿀 것 (claude/Readme.md)"
+        return 0
+    fi
+
+    if [[ -e "${SAFETY_NET_POLICY}" ]]; then
+        say "  cc-safety-net 정책 파일이 이미 있음 — 그대로 둔다"
+        return 0
+    fi
+
+    version=$(installedField "${SAFETY_NET}" version)
+
+    if [[ -n "${DRY_RUN}" && "${version}" != "${SAFETY_NET_REVIEWED}" ]]; then
+        say "  [dry] (설치 뒤 cc-safety-net 이 ${SAFETY_NET_REVIEWED} 이면) 정책 파일 만들기: ${SAFETY_NET_POLICY} (폴더 700 · 파일 600)"
+        return 0
+    fi
+
+    if [[ "${version}" != "${SAFETY_NET_REVIEWED}" ]]; then
+        warn "cc-safety-net 이 ${version:-설치 기록 없음} 이라 (검토한 판 ${SAFETY_NET_REVIEWED}) 정책 파일을 만들지 않았다 — 정책 파일 형식을 확인해 직접 ${SAFETY_NET_POLICY} (claude/Readme.md)"
+        return 0
+    fi
+
+    if [[ -n "${DRY_RUN}" ]]; then
+        say "  [dry] 정책 파일 만들기: ${SAFETY_NET_POLICY} (폴더 700 · 파일 600)"
+        return 0
+    fi
+
+    [[ -d "${dir}" ]] || mkdir -m 700 "${dir}"
+    [[ -L "${dir}" ]] || chmod 700 "${dir}"
+    (umask 077 && printf '%s\n' "${SAFETY_NET_POLICY_JSON}" >"${SAFETY_NET_POLICY}")
+    chmod 600 "${SAFETY_NET_POLICY}"
+    POLICY_CREATED=1
+    say "  cc-safety-net 정책 파일을 만듦 (비밀 파일 보호 끔): ${SAFETY_NET_POLICY}"
 }
 
 # marketplace remove 가 지운 남길 플러그인의 데이터를 백업에서 되살린다 (없거나 다시 깔며 빈 폴더가 된 것만)
@@ -913,6 +1351,11 @@ pullWorkspace() {
     branch=$(defaultBranchOf "${WORKSPACE_DIR}")
     current=$(currentBranchOf "${WORKSPACE_DIR}")
 
+    if [[ -z "${branch}" ]]; then
+        warn "회사 workspace 의 기본 브랜치를 찾지 못해 (origin/HEAD · main · master 없음) 받지 않았다 — 그 폴더에서 직접 git pull --ff-only"
+        return 0
+    fi
+
     if [[ "${current}" != "${branch}" ]]; then
         warn "회사 workspace 가 기본 브랜치 (${branch}) 가 아닌 '${current:-detached}' 라 받지 않았다 — 기본 브랜치로 돌아간 뒤 그 폴더에서 git pull --ff-only"
         return 0
@@ -940,13 +1383,83 @@ removeMovedSkills() {
             found=1
             say "  ${name}: 회사 workspace 에 같은 스킬이 있어 사용자 스킬을 지운다"
             removePath "${dir}"
-        elif [[ -n "${DRY_RUN}" ]] && git -C "${WORKSPACE_DIR}" cat-file -e "origin/${branch}:.claude/skills/${name}/SKILL.md" 2>/dev/null; then
+        elif [[ -n "${DRY_RUN}" && -n "${branch}" ]] && git -C "${WORKSPACE_DIR}" cat-file -e "origin/${branch}:.claude/skills/${name}/SKILL.md" 2>/dev/null; then
             found=1
             say "  [dry] ${name}: pull 뒤 회사 workspace 에 같은 스킬이 생기므로 지움 — rm -rf ${dir}"
         fi
     done
 
     [[ -n "${found}" ]] || say "  옮긴 스킬 없음"
+}
+
+# 인자: 폴더 — taskspace 워크스페이스 루트인가 (taskspace.sh 의 is_root 와 check 의 tasks/ 조건)
+isTaskspaceRoot() {
+    [[ -n "$1" && -d "$1/tasks" ]] && [[ -f "$1/repos.txt" || -d "$1/.bares" ]]
+}
+
+# 점검할 taskspace 워크스페이스 — HARNESS_RESET_TASKSPACES 와 회사 workspace 자신 · 그 바로 아래 폴더 중 루트인 곳 (실제 경로로 한 번씩)
+listTaskspaces() {
+    local dir real seen=""
+    local candidates=()
+
+    IFS=':' read -r -a candidates <<<"${TASKSPACES}"
+    candidates+=("${WORKSPACE_DIR}")
+
+    for dir in "${WORKSPACE_DIR}"/*/; do
+        [[ -d "${dir}" ]] && candidates+=("${dir%/}")
+    done
+
+    for dir in "${candidates[@]}"; do
+        isTaskspaceRoot "${dir}" || continue
+        real=$(cd "${dir}" && pwd -P)
+        grep -qxF -- "${real}" <<<"${seen}" && continue
+        seen="${seen}${real}"$'\n'
+        printf '%s\n' "${real}"
+    done
+}
+
+# 받은 뒤 taskspace 워크스페이스마다 설치된 taskspace 플러그인의 check (읽기 전용) 를 돌려 나온 줄을 경고로 전한다.
+# 받기 · upgrade 는 하지 않는다 — upgrade 는 완료 태스크 폴더를 옮기고 INDEX.md · .gitignore 를 고쳐 그 워크스페이스의 다른 세션에 닿고,
+# 미커밋 변경이 남아 다음 받기를 막는다. 한 장비가 반영 · push 하면 다른 장비는 워크스페이스를 받는 것으로 끝난다
+checkTaskspaces() {
+    local root script dir line output found=""
+
+    root=$(installedField "taskspace@${MARKETPLACE}" installPath)
+    script="${root}/skills/taskspace/scripts/taskspace.sh"
+
+    while IFS= read -r dir; do
+        [[ -n "${dir}" ]] || continue
+        found=1
+
+        if [[ -n "${DRY_RUN}" ]]; then
+            say "  [dry] taskspace 워크스페이스 점검 (읽기 전용, 알리기만): ${dir}"
+            continue
+        fi
+
+        if [[ -z "${root}" || ! -f "${script}" ]]; then
+            warn "taskspace 플러그인 설치본을 찾지 못해 워크스페이스를 점검하지 못했다: ${dir}"
+            continue
+        fi
+
+        # TASKSPACE_ROOT 를 전역으로 둔 장비에서도 그 폴더를 루트로 보게 뺀다
+        output=$(cd "${dir}" && env -u TASKSPACE_ROOT bash "${script}" check </dev/null 2>/dev/null || true)
+
+        if [[ -z "${output}" ]]; then
+            say "  ${dir}: taskspace 반영 남은 것 없음"
+            continue
+        fi
+
+        while IFS= read -r line; do
+            [[ -n "${line}" ]] || continue
+
+            case "${line}" in
+                *"업데이트 반영이 남아"*) warn "${dir}: taskspace 반영이 남음 — 그 워크스페이스에서 세션을 열어 taskspace upgrade (${line})" ;;
+                *) warn "${dir}: taskspace 가 요구하는 것 중 이 장비에 없는 것이 있음 (${line})" ;;
+            esac
+        done <<<"${output}"
+    done < <(listTaskspaces)
+
+    [[ -n "${found}" ]] || say "  점검할 taskspace 워크스페이스 없음"
 }
 
 #--------------------------------------------------------------------------
@@ -1013,6 +1526,69 @@ verifyApply() {
     say "  설치 목록 · 판 · 걷어낸 것 · 규칙 복사 · dotfiles 모두 통과"
 }
 
+runMachineScript() {
+    MACHINE_HOME="${HOME}" DOTFILES="${DOTFILES_DIR}" bash "${DOCTOR_DIR}/machine.sh" </dev/null 2>&1 || true
+}
+
+runDoctorScript() {
+    DOTFILES="${DOTFILES_DIR}" bash "${DOCTOR_DIR}/doctor.sh" </dev/null 2>&1 || true
+}
+
+# 인자: 이름, 점검 출력 — 전체는 로그에만, FAIL · WARN 줄은 경고로 (rc 는 0 — MCP 평문 비밀값 · Homebrew 갱신 실패처럼 적용과 무관한 FAIL 이 있다).
+# 짧은 PATH 의 node FAIL (장비 점검 7번) 은 끝 요약 맨 위에 따로 올린다
+reportCheckOutput() {
+    local name=$1
+    local output=$2
+    local line found=""
+
+    printf '\n----- %s 전체 출력 -----\n%s\n' "${name}" "${output}" >>"${LOG}"
+
+    while IFS= read -r line; do
+        case "${line}" in
+            "[FAIL] 짧은 PATH 의"*)
+                found=1
+                TOP_ALERTS+=("${name}: ${line}")
+                say "  ! ${name}: ${line}"
+                ;;
+            "[FAIL] "* | "[WARN] "*)
+                found=1
+                warn "${name}: ${line}"
+                ;;
+        esac
+    done <<<"${output}"
+
+    [[ -n "${found}" ]] || say "  ${name}: FAIL · WARN 없음"
+}
+
+# 적용 뒤 장비 점검 (machine.sh) · dotfiles 점검 (doctor.sh). 예약 작업 미등록 FAIL 이 있으면 make sync 를 한 번 더 돌리고 다시 본다
+runPostChecks() {
+    local machine
+
+    if [[ -n "${DRY_RUN}" ]]; then
+        say "  [dry] 장비 점검: MACHINE_HOME=${HOME} DOTFILES=${DOTFILES_DIR} bash ${DOCTOR_DIR}/machine.sh"
+        say "  [dry] dotfiles 점검: DOTFILES=${DOTFILES_DIR} bash ${DOCTOR_DIR}/doctor.sh"
+        say "  [dry] (FAIL · WARN 은 경고로 전하고, 전체는 로그에)"
+        return 0
+    fi
+
+    if [[ ! -f "${DOCTOR_DIR}/machine.sh" || ! -f "${DOCTOR_DIR}/doctor.sh" ]]; then
+        warn "점검 스크립트가 없어 적용 뒤 점검을 건너뜀: ${DOCTOR_DIR}"
+        return 0
+    fi
+
+    machine=$(runMachineScript)
+
+    if grep -qF "launchd 작업이 등록되지 않음" <<<"${machine}"; then
+        say "  장비 점검: 예약 작업이 등록되지 않음 — make sync 를 한 번 더 돌린다"
+        runMakeSync
+        machine=$(runMachineScript)
+    fi
+
+    reportCheckOutput "장비 점검" "${machine}"
+    reportCheckOutput "dotfiles 점검" "$(runDoctorScript)"
+    say "  점검 전체 출력: ${LOG}"
+}
+
 #--------------------------------------------------------------------------
 # 9 사람이 볼 항목
 #--------------------------------------------------------------------------
@@ -1043,6 +1619,29 @@ printHumanChecks() {
     say "${sessions}"
 }
 
+# 끝 요약 맨 위에 올릴 것 — 짧은 PATH 의 node 가 없으면 Slack 봇 · 터미널 앱이 띄운 세션에서 안전 훅이 모든 도구 호출을 막는다
+printTopAlerts() {
+    (( ${#TOP_ALERTS[@]} > 0 )) || return 0
+
+    say "  !! 먼저 볼 것 — 이대로면 짧은 PATH 로 뜬 세션에서 안전 훅이 모든 도구 호출을 막는다 (make -C ${DOTFILES_DIR} mise):"
+    printf '     %s\n' "${TOP_ALERTS[@]}"
+}
+
+# 깔린 cc-safety-net 판 — 검토한 판과 다르면 경고 (정책 파일 형식 · 막는 규칙이 바뀌었을 수 있다)
+reportSafetyNetVersion() {
+    local version
+
+    version=$(installedField "${SAFETY_NET}" version)
+    [[ -n "${version}" || -z "${DRY_RUN}" ]] || return 0
+
+    if [[ "${version}" == "${SAFETY_NET_REVIEWED}" ]]; then
+        say "  cc-safety-net ${version} (검토한 판)"
+        return 0
+    fi
+
+    warn "cc-safety-net 판이 ${version:-설치 기록 없음} 이다 — 검토한 ${SAFETY_NET_REVIEWED} 과 다르다 (claude/Readme.md 의 시험 기준으로 다시 볼 것)"
+}
+
 printWarnings() {
     (( ${#WARNINGS[@]} > 0 )) || return 0
 
@@ -1055,34 +1654,24 @@ printWarnings() {
 # apply
 #--------------------------------------------------------------------------
 
+# 사전 점검 (preflightApply) 은 main 이 로그 파일보다 앞에서 돌린다 — 대상 브랜치 (TARGET) 와 fetch 는 거기서 끝났다
 applyHarness() {
-    local target
-
-    step "1/9 사전 점검 · 자동 갱신 잠금"
-    checkTools
+    step "1/9 자동 갱신 잠금 (사전 점검 통과)"
     ensureDotfilesClean
     lockAutoUpdate
 
     step "2/9 백업"
     makeBackup
 
-    step "3/9 dotfiles → ${REF:-기본 브랜치}"
-    target=${REF:-$(defaultBranchOf "${DOTFILES_DIR}")}
-    fetchDotfiles
-    if ! isNewTree "${target}"; then
-        local stale="원격 dotfiles 의 ${target} 가 아직 옛 구성입니다 (claude/CLAUDE.md 가 있거나 harness-reset.sh 가 없음) — push 를 확인하세요"
+    step "3/9 dotfiles → ${TARGET}"
+    switchDotfilesBranch "${TARGET}"
 
-        [[ -n "${DRY_RUN}" ]] || die "${stale}"
-        warn "${stale} (dry-run 은 fetch 하지 않아 지난 fetch 기준)"
-    fi
-
-    switchDotfilesBranch "${target}"
-
-    step "4/9 개인 마켓플레이스 (ref '${REF:-없음}') · 남길 플러그인"
+    step "4/9 개인 마켓플레이스 (ref '${REF:-없음}') · 남길 플러그인 · cc-safety-net 정책 파일"
     registerMarketplace "${REF}"
-    registerDeclaredMarketplaces
-    ensurePlugins "${KEEP_PLUGINS[@]}"
+    registerDeclaredMarketplaces || die "settings 에 적힌 마켓플레이스를 등록하지 못했습니다 — 남길 플러그인을 깔 수 없어 멈춥니다 (아직 걷어내기 전)"
+    ensurePlugins die "${KEEP_PLUGINS[@]}"
     restorePluginData
+    ensureSafetyNetPolicy
 
     step "5/9 make sync"
     runMakeSync
@@ -1095,17 +1684,22 @@ applyHarness() {
     removeListedLinks
     removeAutoUpdateStatusLine
 
-    step "7/9 회사 workspace"
+    step "7/9 회사 workspace · taskspace 워크스페이스"
     pullWorkspace
     removeMovedSkills
+    checkTaskspaces
 
-    step "8/9 확인"
+    step "8/9 확인 · 장비 점검"
     verifyApply
+    runPostChecks
 
     step "9/9 마무리"
     releaseLock
     [[ -n "${DRY_RUN}" ]] || say "  자동 갱신 잠금을 풀었음"
+    printTopAlerts
     printHumanChecks
+    reportSafetyNetVersion
+    [[ -z "${POLICY_CREATED}" ]] || say "  비밀 파일 보호를 끄는 정책 파일을 만들었다: ${SAFETY_NET_POLICY}"
     printWarnings
 
     if [[ -n "${DRY_RUN}" ]]; then
@@ -1125,13 +1719,15 @@ rollbackDotfiles() {
     fetchDotfiles
     branch=$(defaultBranchOf "${DOTFILES_DIR}")
 
-    if git -C "${DOTFILES_DIR}" cat-file -e "origin/${branch}:claude/CLAUDE.md" 2>/dev/null; then
+    if [[ -n "${branch}" ]] && git -C "${DOTFILES_DIR}" cat-file -e "origin/${branch}:claude/CLAUDE.md" 2>/dev/null; then
         ROLLBACK_TREE="origin/${branch}"
+        SETTINGS_TREE="${ROLLBACK_TREE}"
         switchDotfilesBranch "${branch}"
         return 0
     fi
 
     ROLLBACK_TREE="${TAG}"
+    SETTINGS_TREE="${ROLLBACK_TREE}"
 
     if [[ "$(git -C "${DOTFILES_DIR}" rev-parse HEAD)" == "$(git -C "${DOTFILES_DIR}" rev-parse "${TAG}^{commit}" 2>/dev/null || true)" ]]; then
         say "  이미 ${TAG}"
@@ -1151,7 +1747,8 @@ archiveHas() {
     tar -tzf "${ARCHIVE}" "$1" >/dev/null 2>&1
 }
 
-# 걷어낸 마켓플레이스를 archive 의 known_marketplaces.json 출처로 다시 등록한다
+# 걷어낸 마켓플레이스 중 되돌린 옛 settings 에 선언이 없는 것을 archive 의 known_marketplaces.json 출처로 다시 등록한다
+# (선언된 것은 registerDeclaredMarketplaces 가 선언 기준으로 등록한다 — 선언과 등록의 출처가 다르면 마켓플레이스가 목록에서 빠진다)
 restoreMarketplaces() {
     local known name source
 
@@ -1162,6 +1759,7 @@ restoreMarketplaces() {
 
     for name in "${REMOVE_MARKETPLACES[@]}"; do
         isMarketplaceKnown "${name}" && continue
+        isMarketplaceDeclared "${name}" && continue
         source=$(jq -r --arg name "${name}" '
             .[$name].source // empty
             | (if .source == "github" then .repo elif .source == "directory" then .path else .url end)
@@ -1282,20 +1880,24 @@ rollbackHarness() {
     step "2/6 dotfiles → 옛 하네스"
     rollbackDotfiles
 
+    # 선언에 ref 없음 · 등록에 태그 ref 인 동안 claude 명령이 더 돌지 않게 등록 바로 뒤에 settings 에 ref 를 적는다
     step "3/6 개인 마켓플레이스 → ${TAG} · 걷어낸 마켓플레이스"
     registerMarketplace "${TAG}"
-    restoreMarketplaces
     pinSettingsRef
+    registerDeclaredMarketplaces || warn "옛 settings 에 적힌 마켓플레이스 일부를 등록하지 못했다 — 그 플러그인은 설치에서 경고로 넘어간다"
+    restoreMarketplaces
 
     step "4/6 파일 · MCP 되살리기"
     restoreFiles
 
-    step "5/6 옛 플러그인 · make sync"
+    # make sync 를 먼저 — 옛 플러그인 하나가 실패해도 옛 링크 · 예약 작업은 돌아오게. 설치 실패는 경고로 넘긴다
+    step "5/6 make sync · 옛 플러그인"
+    runMakeSync
+
     while IFS= read -r line; do
         [[ -n "${line}" ]] && plugins+=("${line}")
     done < <(oldPlugins)
-    (( ${#plugins[@]} == 0 )) || ensurePlugins "${plugins[@]}"
-    runMakeSync
+    (( ${#plugins[@]} == 0 )) || ensurePlugins warn "${plugins[@]}"
 
     step "6/6 마무리"
     releaseLock
@@ -1304,7 +1906,7 @@ rollbackHarness() {
         say "  ${CLAUDE_DIR}/workstyle/AGENTS.md 가 없다 — 새 세션에서 /workstyle:setup 으로 다시 건다"
     fi
 
-    say "  회사 workspace 는 되돌리지 않았다 (필요하면 revert 커밋으로 따로)"
+    say "  회사 workspace · taskspace 워크스페이스 · ${SAFETY_NET_POLICY} 는 되돌리지 않았다 (회사 workspace 는 필요하면 revert 커밋으로 따로)"
     say "  다시 새 구성으로: bash <dotfiles>/scripts/harness-reset.sh apply [--ref <브랜치>] (되돌리기가 적은 settings ref 는 apply 가 지운다)"
     printWarnings
 }
@@ -1320,6 +1922,10 @@ parseArgs() {
     while (( $# > 0 )); do
         case "$1" in
             --dry-run) DRY_RUN=1 ;;
+            --yes)
+                [[ "${COMMAND}" == apply ]] || { usage >&2; exit 2; }
+                ASSUME_YES=1
+                ;;
             --ref)
                 [[ "${COMMAND}" == apply && -n "${2:-}" ]] || { usage >&2; exit 2; }
                 REF=$2
@@ -1353,9 +1959,16 @@ main() {
         reexecFromCopy "$@"
         trap onExit EXIT
         trap 'exit 130' INT TERM
-        startLog
     else
         say "dry-run — 상태를 읽기만 하고 할 일을 출력한다"
+    fi
+
+    # 사전 점검은 잠금 · 백업 · 로그 파일보다 앞 — 막히면 아무것도 바꾸지 않고 rc 1
+    [[ "${COMMAND}" != apply ]] || preflightApply
+
+    if [[ -z "${DRY_RUN}" ]]; then
+        startLog
+        RUN_STARTED=1
     fi
 
     if [[ "${COMMAND}" == apply ]]; then

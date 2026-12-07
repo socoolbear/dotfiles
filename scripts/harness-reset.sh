@@ -9,7 +9,8 @@
 #   harness-reset.sh apply [--ref <브랜치>] [--dry-run] [--yes]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
 #   harness-reset.sh rollback <archive> [--dry-run]               apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
 #   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다. 사전 점검은 실제 실행과 같게 돈다 (git fetch 포함)
-#              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다)
+#              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다.
+#               Claude Code 를 한 번도 안 띄운 장비는 사전 점검의 claude auth status 가 빈 설정 파일을, python3 확인이 캐시 폴더를 만든다)
 #   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다 (표준입력이 터미널이 아니면 원래 묻지 않는다)
 # Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
@@ -186,6 +187,7 @@ SETTINGS_LINK=""
 SETTINGS_TRACKED=""
 LOCK_HELD=""
 RUN_STARTED=""
+RUN_FINISHED=""
 POLICY_CREATED=""
 PREFLIGHT_REPORT=""
 WARNINGS=()
@@ -361,6 +363,11 @@ onExit() {
     restoreSettings || true
     releaseLock || true
 
+    # bash 3.2 는 unbound variable 로 죽을 때 EXIT 트랩에 $? 를 0 으로 넘긴다 — 끝까지 가지 못했으면 실패로 본다
+    if (( status == 0 )) && [[ -z "${RUN_FINISHED}" ]]; then
+        status=1
+    fi
+
     # 사전 점검에서 멈춘 것은 아무것도 바꾸지 않았으므로 이어서 · 되돌리기 안내를 내지 않는다
     if (( status != 0 )) && [[ -z "${DRY_RUN}" && -n "${RUN_STARTED}" ]]; then
         local script="${HARNESS_RESET_ORIGIN:-${BASH_SOURCE[0]}}"
@@ -373,6 +380,7 @@ onExit() {
     fi
 
     removeCopy || true
+    exit "${status}"
 }
 
 #--------------------------------------------------------------------------
@@ -1853,9 +1861,23 @@ restoreMcpServers() {
     done
 }
 
-# 옛 settings 의 enabledPlugins (내장 제외) — dry-run 은 돌아갈 트리의 파일을 읽는다
+# 되돌릴 옛 플러그인 (내장 제외) — archive 의 설치 기록에서 사용자 범위였던 것. 프로젝트 범위로만 깔려 있던 것을 사용자 범위로 넓히지 않는다.
+# 설치 기록이 없거나 비어 있는 archive (새 장비) 는 옛 settings 에서 켜져 있는 것 — dry-run 은 돌아갈 트리의 파일을 읽는다
 oldPlugins() {
-    local settings
+    local installed settings ids=""
+
+    installed=$(readArchiveFile "${INSTALLED#/}" || true)
+
+    if [[ -n "${installed}" ]]; then
+        ids=$(jq -r '.plugins // {} | to_entries[]
+            | select(any(.value[]?; (.scope // "user") == "user"))
+            | .key | select(endswith("@builtin") | not)' <<<"${installed}" 2>/dev/null || true)
+    fi
+
+    if [[ -n "${ids}" ]]; then
+        printf '%s\n' "${ids}"
+        return 0
+    fi
 
     if [[ -n "${DRY_RUN}" ]]; then
         settings=$(git -C "${DOTFILES_DIR}" show "${ROLLBACK_TREE}:claude/settings.json" 2>/dev/null || echo '{}')
@@ -1863,7 +1885,7 @@ oldPlugins() {
         settings=$(cat "${SETTINGS}")
     fi
 
-    jq -r '.enabledPlugins // {} | keys[] | select(endswith("@builtin") | not)' <<<"${settings}"
+    jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key | select(endswith("@builtin") | not)' <<<"${settings}"
 }
 
 rollbackHarness() {
@@ -1955,11 +1977,13 @@ parseArgs() {
 main() {
     parseArgs "$@"
 
+    # dry-run 도 트랩을 건다 — 끝까지 가지 못하고 죽은 것을 rc 0 으로 내보내지 않게 (dry-run 에서는 되돌릴 것 · 잠금 · 사본이 없어 그것만 한다)
     if [[ -z "${DRY_RUN}" ]]; then
         reexecFromCopy "$@"
         trap onExit EXIT
         trap 'exit 130' INT TERM
     else
+        trap onExit EXIT
         say "dry-run — 상태를 읽기만 하고 할 일을 출력한다"
     fi
 
@@ -1976,6 +2000,8 @@ main() {
     else
         rollbackHarness
     fi
+
+    RUN_FINISHED=1
 }
 
 main "$@"; exit $?

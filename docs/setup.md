@@ -126,6 +126,16 @@ mise trust ~/.dotfiles/mise/config.toml
 
 하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh apply` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (apply 가 새 규칙을 깐 뒤 받습니다).
 
+- **새 장비**: `make fresh` 뒤 `bash ~/.dotfiles/scripts/harness-reset.sh apply` 한 번. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성을 이 스크립트가 합니다
+- **쓰던 장비**: 터미널 (Claude 세션 밖) 에서 아래 한 줄. 저장소를 먼저 받지 않고 원격 판의 스크립트만 꺼내 돌리므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다
+
+  ```shell
+  f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
+  ```
+
+- 순서: 사전 점검 (명령 · node · 로그인 · 원격 접근 · 미커밋 변경 — 막히면 아무것도 바꾸지 않고 멈춤, 경고가 있으면 한 번 묻고 `--yes` 면 묻지 않음) → 백업 → 적용 → 적용 뒤 점검 (`machine.sh` · `doctor.sh`) → 사람이 볼 항목. 사전 점검만 보려면 `apply --dry-run`, 두 번 돌려도 남은 것만 합니다. 실패하면 그 자리에서 멈추고 "이어서 / 되돌리기" 명령을 한 줄씩 냅니다
+- taskspace 워크스페이스 (`~/code/personal` · 회사 workspace 와 그 아래) 는 점검만 하고 반영은 하지 않습니다 — 반영이 남았다고 나오면 그 워크스페이스에서 세션을 열어 taskspace upgrade
+
 `make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치합니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).
 
 plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed `settings.json` 에 자동 기록되어 모든 장비에 동기화됩니다. 설정이 필요한 plugin 을 켜 두면 설정하지 않은 장비에서 MCP 연결 실패가 매 세션 나므로, 장비마다 다른 plugin (예: 회사 장비의 datadog) 은 공용 목록에 넣지 않고 `~/.config/claude/machine.json` 에서 켭니다 — `/plugin` 으로 켜면 공용 `settings.json` 이 바뀝니다. 자세한 사용법은 `claude/Readme.md`. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않습니다.

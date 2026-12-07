@@ -1545,16 +1545,18 @@ scenarioN0() {
     checkSameFp "지문 그대로" "${fp}.before" "${fp}.after"
 }
 
-# 설계: 깔린 cc-safety-net 이 검토한 판 (2.8.1) 일 때만 만들고, 판이 다르면 만들지 않고 경고
+# 설계: 깔린 cc-safety-net 이 검토한 판 (harness-reset.sh 의 SAFETY_NET_REVIEWED — 빈칸으로 나눈 목록) 일 때만 만들고, 판이 다르면 만들지 않고 경고
 checkPolicyFile() {
     local dir="${W}/home/.cc-safety-net"
     local file="${dir}/policy.json"
-    local version
+    local version reviewed
+
+    reviewed=$(sed -n 's/^readonly SAFETY_NET_REVIEWED="\(.*\)"$/\1/p' "${HR_SOURCE}")
 
     version=$(jq -r '[.plugins["cc-safety-net@cc-marketplace"][]? | select(.scope == "user") | .version] | last // ""' "$(installedFile)" 2>/dev/null || true)
 
-    if [[ "${version}" != "2.8.1" ]]; then
-        record note "cc-safety-net 이 ${version:-설치 안 됨} (검토한 판 2.8.1 아님) — 정책 파일을 만들지 않는 쪽을 확인"
+    if [[ -z "${version}" || " ${reviewed} " != *" ${version} "* ]]; then
+        record note "cc-safety-net 이 ${version:-설치 안 됨} (검토한 판 ${reviewed:-모름} 아님) — 정책 파일을 만들지 않는 쪽을 확인"
         check "policy.json 안 만듦 (판이 다름)" bash -c '[[ ! -e "$1" ]]' bash "${file}"
         check "판이 달라 만들지 않았다는 경고" grep -qE '정책 파일을 만들지 않았다' "${LAST_LOG}"
         return 0

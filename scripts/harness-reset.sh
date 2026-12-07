@@ -70,9 +70,10 @@ readonly HOST
 readonly TASKSPACES="${HARNESS_RESET_TASKSPACES:-${HOME}/code/personal}"
 readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
 
-# 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다
+# 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다.
+# 검토한 판은 빈칸으로 나눠 적는다 — 먼저 깐 장비는 자동 갱신을 꺼 둬 옛 판에 머물고, 새로 등록하는 장비는 그때의 최신 판이 깔린다
 readonly SAFETY_NET="cc-safety-net@cc-marketplace"
-readonly SAFETY_NET_REVIEWED="2.8.1"
+readonly SAFETY_NET_REVIEWED="2.8.1 2.9.1"
 readonly SAFETY_NET_POLICY="${HOME}/.cc-safety-net/policy.json"
 readonly SAFETY_NET_POLICY_JSON='{"version": 1, "secret_protection": {"enabled": false}}'
 
@@ -1158,6 +1159,11 @@ ensurePlugins() {
     restoreSettings
 }
 
+# 인자: 판 — 검토한 판 가운데 하나인가
+isSafetyNetReviewed() {
+    [[ -n "$1" && " ${SAFETY_NET_REVIEWED} " == *" $1 "* ]]
+}
+
 # ~/.cc-safety-net/policy.json (비밀 파일 보호 끄기) 이 없을 때만, 깔린 cc-safety-net 이 검토한 판일 때만 만든다 (claude/Readme.md).
 # 가드가 링크 정책 파일을 거부하므로 링크면 (끊긴 것 포함) 건드리지 않고 알린다. 판이 다르면 형식이 바뀌었을 수 있어 만들지 않는다
 ensureSafetyNetPolicy() {
@@ -1177,12 +1183,12 @@ ensureSafetyNetPolicy() {
 
     version=$(installedField "${SAFETY_NET}" version)
 
-    if [[ -n "${DRY_RUN}" && "${version}" != "${SAFETY_NET_REVIEWED}" ]]; then
-        say "  [dry] (설치 뒤 cc-safety-net 이 ${SAFETY_NET_REVIEWED} 이면) 정책 파일 만들기: ${SAFETY_NET_POLICY} (폴더 700 · 파일 600)"
+    if [[ -n "${DRY_RUN}" ]] && ! isSafetyNetReviewed "${version}"; then
+        say "  [dry] (설치 뒤 cc-safety-net 이 검토한 판 ${SAFETY_NET_REVIEWED} 가운데 하나면) 정책 파일 만들기: ${SAFETY_NET_POLICY} (폴더 700 · 파일 600)"
         return 0
     fi
 
-    if [[ "${version}" != "${SAFETY_NET_REVIEWED}" ]]; then
+    if ! isSafetyNetReviewed "${version}"; then
         warn "cc-safety-net 이 ${version:-설치 기록 없음} 이라 (검토한 판 ${SAFETY_NET_REVIEWED}) 정책 파일을 만들지 않았다 — 정책 파일 형식을 확인해 직접 ${SAFETY_NET_POLICY} (claude/Readme.md)"
         return 0
     fi
@@ -1642,7 +1648,7 @@ reportSafetyNetVersion() {
     version=$(installedField "${SAFETY_NET}" version)
     [[ -n "${version}" || -z "${DRY_RUN}" ]] || return 0
 
-    if [[ "${version}" == "${SAFETY_NET_REVIEWED}" ]]; then
+    if isSafetyNetReviewed "${version}"; then
         say "  cc-safety-net ${version} (검토한 판)"
         return 0
     fi

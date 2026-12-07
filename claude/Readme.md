@@ -12,6 +12,7 @@
 - `settings.json` 의 `"model": "opus"` 는 그대로 둔다 — `claude -p` · SDK 세션 (봇 · 스크립트) 이 이 값을 쓴다
 - 대화형으로 여는 세션만 `zsh/zshrc` 의 `claude` 함수가 `--model fable` 을 붙인다 (`cc` · `cct` 도 거친다). `--model` · `-p` · 하위 명령 · 버전 · 도움말 · 재개 (`--resume` · `-c` — 저장된 모델을 따른다) · `--bg` · 터미널이 아닌 입출력에는 붙이지 않는다. 함수를 거치지 않으려면 `command claude`
 - tmux `new-window` 처럼 `.zshrc` 를 읽지 않는 셸로 띄우는 명령에는 `--model` 을 직접 쓴다 (taskspace task-intake · sessions child-session 의 `spawn.sh --model`)
+- 서브에이전트 · 팀원 (2026-12-07 사용자 결정): `env.CLAUDE_CODE_SUBAGENT_MODEL=opus` — Fable 메인이 띄우는 서브에이전트 · 팀원이 모델을 물려받지 않고 Opus 로 뜬다. 에이전트 정의 · 호출에 모델을 준 것은 그대로 따른다
 - effort: 사용자 settings 의 최상위 `effortLevel` 은 최신 모델에서 무시된다 (공식 문서 model-config). 모델별로 `modelSettings."<모델 ID>".effortLevel` 에 둔다
 - Fable 쉼 (2026-12-06): Fable 이 바닥나 재충전을 기다리는 동안 `fable off [기간 — 5h · 90m · 14:30, 기본 5h]` → 새 대화형 세션 · task-intake 태스크 세션 · `spawn.sh --model fable` 자식이 Opus 로 뜨고 status line 에 `Fable쉼~HH:MM`. `fable on` 으로 끝내고 `fable status` 로 본다. 스위치는 `${XDG_STATE_HOME:-~/.local/state}/claude/fable-paused-until` (첫 줄 끝나는 epoch 초, `CLAUDE_FABLE_PAUSE_FILE` 로 덮음) 하나이고, workstyle 플러그인의 StopFailure 훅이 Fable 세션의 한도 오류 때 5시간으로 자동으로 켠다. 떠 있는 Fable 세션은 그 세션에서 `/model opus`. `fallbackModel` 은 사용량 한도에는 전환하지 않는다 (공식 문서 model-config)
 

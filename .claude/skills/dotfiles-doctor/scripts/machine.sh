@@ -386,6 +386,21 @@ if [[ -d "${BACKUP_DIR}" ]]; then
   done < <(find "${BACKUP_DIR}" -maxdepth 1 -name 'claude-json-*' -mtime +7)
 fi
 
+# --- 7. 비대화형 셸의 node ---
+# Slack 봇 · 터미널 앱이 launchd 같은 짧은 PATH 에서 비대화형 셸 (zsh -c · zsh -lc) 로 띄운 Claude 세션은 그 PATH 를 훅에 물려준다.
+# 거기서 node 를 못 찾으면 node 로 도는 안전 훅 (cc-safety-net) 이 127 로 끝나 검사 없이 지나간다 — zsh/zshenv 가 mise shims 를 PATH 에 넣어 막는다.
+# zshenv 가 없는 홈 (가짜 HOME 시험) 은 건너뛴다.
+echo "## 7. 비대화형 셸의 node"
+
+if [[ ! -e "${H}/.zshenv" || ! -x /bin/zsh ]]; then
+  info "~/.zshenv 또는 /bin/zsh 없음 — 건너뜀"
+else
+  for zsh_flag in -c -lc; do
+    run_limited env -i HOME="${H}" USER="${USER:-}" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh "${zsh_flag}" 'command -v node' >/dev/null 2>&1 \
+      || fail "짧은 PATH 의 비대화형 셸 (zsh ${zsh_flag}) 에서 node 를 못 찾음 — 이렇게 뜬 Claude 세션의 node 훅 (cc-safety-net) 이 검사 없이 통과한다 (zsh/zshenv 의 mise shims 확인)"
+  done
+fi
+
 echo
 echo "FAIL ${fail_count}건"
 (( fail_count == 0 ))

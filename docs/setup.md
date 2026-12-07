@@ -132,7 +132,7 @@ plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed 
 
 프로젝트 로컬 skill (`.claude/skills/`, dotfiles repo 안에서만 트리거):
 
-- `dotfiles-doctor` — 민감 정보 · 끊긴 링크 · Makefile 매핑 · 문법을 `doctor.sh` 로 점검해 FAIL 을 고칩니다. 이 장비의 상태 (MCP 평문 비밀값 · 폐기된 MCP 패키지 · 플러그인 정합 · 예약 작업 · 비밀값 사본) 는 `machine.sh` 로 점검해 보고만 합니다. "dotfiles 점검", "doctor" 같은 표현으로 트리거됩니다.
+- `dotfiles-doctor` — 민감 정보 · 끊긴 링크 · Makefile 매핑 · 문법을 `doctor.sh` 로 점검해 FAIL 을 고칩니다. 이 장비의 상태 (MCP 평문 비밀값 · 폐기된 MCP 패키지 · 플러그인 정합 · 예약 작업 · 비밀값 사본 · 비대화형 셸의 node) 는 `machine.sh` 로 점검해 보고만 합니다. "dotfiles 점검", "doctor" 같은 표현으로 트리거됩니다.
 
 ### 잠자기 방지 (sleepguard)
 

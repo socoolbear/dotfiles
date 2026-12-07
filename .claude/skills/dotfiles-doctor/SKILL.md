@@ -1,6 +1,6 @@
 ---
 name: dotfiles-doctor
-description: dotfiles 저장소를 점검하고 고친다 — `scripts/doctor.sh` 로 공개 저장소의 민감 정보 (비밀키 · 개인정보 · 회사/사람 이름) · 끊긴 링크 · Makefile 매핑 · 문법 · 문서 속 경로를 보고 FAIL 을 고쳐 커밋 · push 한다. 이 장비의 상태 (`scripts/machine.sh` — MCP 평문 비밀값 · 폐기된 MCP 패키지 · 플러그인 정합 · 예약 작업 · 가드 기록 · 비밀값 사본) 는 돌려서 보고만 한다. "dotfiles 점검", "doctor", "장비 점검 메일이 왔어" 같은 요청에 사용한다.
+description: dotfiles 저장소를 점검하고 고친다 — `scripts/doctor.sh` 로 공개 저장소의 민감 정보 (비밀키 · 개인정보 · 회사/사람 이름) · 끊긴 링크 · Makefile 매핑 · 문법 · 문서 속 경로를 보고 FAIL 을 고쳐 커밋 · push 한다. 이 장비의 상태 (`scripts/machine.sh` — MCP 평문 비밀값 · 폐기된 MCP 패키지 · 플러그인 정합 · 예약 작업 · 가드 기록 · 비밀값 사본 · 비대화형 셸의 node) 는 돌려서 보고만 한다. "dotfiles 점검", "doctor", "장비 점검 메일이 왔어" 같은 요청에 사용한다.
 ---
 
 # dotfiles doctor

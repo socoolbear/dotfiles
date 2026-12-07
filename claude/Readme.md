@@ -24,6 +24,10 @@
 ## 파괴적 명령 가드 — cc-safety-net 시험 (2026-11-21 ~ 11-28)
 - 권한 확인 없이 뜨는 세션에서 `rm -rf` · `git reset --hard` · force push · `git clean -f` · `git branch -D` · `git checkout --` · `find -delete` · `curl | bash` 를 PreToolUse 훅으로 막는다. 플러그인 `cc-safety-net@cc-marketplace` (kenryu42/cc-marketplace, 검토한 v2.8.1 에 고정하려고 `autoUpdate: false`). 임시 폴더 아래 `rm -rf`, `--force-with-lease`, `git worktree remove` (--force 없이) 는 통과한다
 - 고른 이유: destructive_command_guard 는 라이선스가 Anthropic 과 그 대리인의 실행·분석을 금지하고, 설치 스크립트가 바이너리를 받아 `settings.json` · `.zshrc` 를 고친다. cc-safety-net 은 MIT, 의존성 없는 node 번들이고 네트워크를 쓰지 않으며, 훅이 쓰는 파일은 `~/.cc-safety-net/` 뿐이다. 분석 중 오류가 나면 막는다 (fail-closed)
+- node 가 PATH 에 있어야 돈다 — 훅은 `node …cc-safety-net.js` 를 claude 프로세스의 PATH 로 `/bin/sh` 에서 부른다. Slack 봇 · 터미널 앱이 짧은 PATH (launchd 의 `/usr/bin:/bin:/usr/sbin:/sbin`) 의 비대화형 셸 (`zsh -c` · `zsh -lc`) 로 띄운 세션은 node 가 없어 훅이 `node: command not found` (127) 로 끝나고, Claude Code 는 이것을 막지 않는 오류로 보고 검사 없이 통과시킨다 (2026-12-05 확인 — 위 fail-closed 는 node 가 돈 뒤의 이야기다). 세 겹으로 지킨다
+  - `zsh/zshenv` 가 mise shims 를 PATH 앞에 넣는다 — node 는 zshrc 의 `mise activate` 로만 들어와 비대화형 셸에는 없었다. mise 문서는 로그인 프로필의 `mise activate --shims` 를 권하지만 `zsh -c` 는 프로필을 읽지 않아 모든 zsh 가 읽는 zshenv 에 둔다 (mise 를 부르지 않고 폴더만 봄). 대화형 셸은 `mise activate` 가 실제 설치 폴더를 그 앞에 둬 그대로다
+  - 세션 시작 훅 `claude/scripts/hook-env-check.sh` 가 훅과 같은 PATH 에서 `node --version` 이 실패하면 경고를 띄우고 모델에게 첫 답에서 알리게 한다 (막지는 않음)
+  - 장비 점검 (`machine.sh` §7) 이 짧은 PATH 의 `zsh -c` · `zsh -lc` 에서 node 를 못 찾으면 FAIL
 - 비밀 파일 보호는 끈다 — `~/.cc-safety-net/policy.json` 에 `{"version": 1, "secret_protection": {"enabled": false}}`. 켜 두면 `.env` 읽기·수정 (`op inject` 포함) 이 막힌다. 가드가 심링크 정책 파일을 거부해 dotfiles 밖 로컬 파일로 둔다
 - 새 장비: `make sync` 는 마켓플레이스를 등록하지 않으므로 먼저 `claude plugin marketplace add kenryu42/cc-marketplace` (이 명령은 `settings.json` 키 순서를 바꾸고 `autoUpdate` 를 지우니 실행 뒤 `git checkout claude/settings.json`), 그다음 `make sync`, 위 `policy.json` 작성 (폴더 700 · 파일 600)
 - 알려진 문제 (v2.8.1): 현재 폴더·저장소 루트에 대한 `rm -rf` 는 `rm.git-metadata` 로 판정되지만 메시지를 만들다 오류가 나서 화면에는 `analysis.failed-closed` 로 보인다 (막히는 결과는 맞고, 기록에는 원래 규칙이 남는다)

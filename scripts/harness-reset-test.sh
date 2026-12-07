@@ -589,7 +589,8 @@ jq -S '.plugins | map_values(map(del(.installedAt, .lastUpdated)))' "${claudeDir
 echo "## 마켓플레이스 (시각 제외)"
 jq -S 'map_values(del(.lastUpdated))' "${claudeDir}/plugins/known_marketplaces.json" 2>/dev/null
 echo "## MCP"
-jq -S '.mcpServers // {}' "${claudeDir}/.claude.json" 2>/dev/null
+# .claude.json 이 없으면 (claude 를 아직 안 부른 홈) MCP 없음과 같게 {}
+jq -S '.mcpServers // {}' "${claudeDir}/.claude.json" 2>/dev/null || echo '{}'
 echo "## 개인 마켓플레이스 사본 HEAD (외부 마켓플레이스는 GitHub 가 움직여 이름만)"
 for dir in "${claudeDir}"/plugins/marketplaces/*/; do
     [[ -d "${dir}" ]] || continue

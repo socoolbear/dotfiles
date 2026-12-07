@@ -221,6 +221,21 @@ hashFiles() {
     done
 }
 
+# 떠 있는 실제 Claude 세션이 마켓플레이스 자동 갱신 확인 때마다 lastUpdated 를 고쳐 쓰므로 시각 칸을 빼고 해시한다
+hashJsonWithoutTimes() {
+    local file tilde="~"
+
+    for file in "$@"; do
+        if [[ -f "${file}" ]]; then
+            printf '%s %s (시각 칸 제외)\n' \
+                "$(jq -S 'walk(if type == "object" then del(.lastUpdated, .installedAt) else . end)' "${file}" 2>/dev/null | shasum | cut -c1-12)" \
+                "${file/#${REAL_HOME}/${tilde}}"
+        else
+            printf 'none %s\n' "${file/#${REAL_HOME}/${tilde}}"
+        fi
+    done
+}
+
 treeHash() {
     [[ -d "$1" ]] || { say "none"; return 0; }
     (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r file; do printf '%s %s\n' "$(shasum <"${file}" | cut -c1-12)" "${file}"; done) | shasum | cut -c1-12
@@ -236,7 +251,7 @@ realFingerprint() {
     say "## com.socoolbear.*.plist 해시"
     hashFiles "${home}"/Library/LaunchAgents/com.socoolbear.*.plist
     say "## 플러그인 설치 · 마켓플레이스 기록"
-    hashFiles "${home}/.claude/plugins/installed_plugins.json" "${home}/.claude/plugins/known_marketplaces.json"
+    hashJsonWithoutTimes "${home}/.claude/plugins/installed_plugins.json" "${home}/.claude/plugins/known_marketplaces.json"
     say "## ~/.claude/settings.json"
     printf 'link %s\n' "$(readlink "${home}/.claude/settings.json" 2>/dev/null || echo '(링크 아님)')"
     hashFiles "${home}/.claude/settings.json"
@@ -549,12 +564,14 @@ find . \( -path ./.dotfiles/.git -o -path ./code/workspace/.git -o -path ./.clau
     -o -path ./.claude/todos -o -path ./.claude/shell-snapshots -o -path ./.claude/debug \
     -o -path ./.claude/telemetry -o -path ./.claude/session-env -o -path ./.claude/file-history \
     -o -path ./.claude/backups -o -path ./.claude/cache -o -path ./.local/state/harness-reset \
-    -o -path ./.oh-my-zsh -o -path ./.config/tmux/.tmux -o -path ./.cache \) -prune -o -print \
+    -o -path ./.oh-my-zsh -o -path ./.config/tmux/.tmux -o -path ./.cache \
+    -o -path './.claude/.claude.json*' -o -path ./Library/Caches \) -prune -o -print \
     | LC_ALL=C sort | while IFS= read -r path; do
         if [[ -L "${path}" ]]; then
             printf 'L %s -> %s\n' "${path}" "$(readlink "${path}")"
         elif [[ -d "${path}" ]]; then
-            printf 'D %s\n' "${path}"
+            # 폴더 줄은 뺀다 — 사전 점검의 claude · python3 가 빈 ~/.claude · ~/Library 를 만든다. 지운 폴더는 따로 확인한다
+            continue
         else
             case "${path}" in
                 ./backup_dotfiles/* | ./.claude/.claude.json* | ./.claude/plugins/*.json | *.log | *cache* | ./.local/state/dotfiles-update/*)
@@ -1207,6 +1224,13 @@ probeSafetyNetPolicy() {
     printf '%s\n' '{"version": 1, "secret_protection": {"enabled": false}}' >"${proposal}"
     inSandbox /bin/bash -c 'cd "${HOME}" && node "$0/dist/bin/cc-safety-net.js" policy check --global "$1"' "${root}" "${proposal}" \
         </dev/null >"${log}" 2>&1 || rc=$?
+
+    # 플러그인 사본에는 훅 코드만 있고 policy 명령 (dist/cli.js) 은 npm 패키지에만 있다 — npx 는 내려받기라 부르지 않고 훅 코드를 본다
+    if grep -q 'ERR_MODULE_NOT_FOUND' "${log}"; then
+        fact "cc-safety-net ${version} 플러그인 사본에는 'policy check' 가 없음 (dist/cli.js 없음, npx 로만 — 내려받기라 안 부름). 훅 코드가 secret_protection 키를 읽는가: $(grep -lq 'secret_protection' "${root}"/dist/bin/*.js && echo 예 || echo 아니오)"
+        return 0
+    fi
+
     fact "cc-safety-net ${version} 의 'policy check --global' 에 설계의 정책 파일 내용: rc ${rc}, 출력 '$(tr '\n' ' ' <"${log}" | cut -c1-300)'"
 }
 
@@ -2065,7 +2089,7 @@ main() {
         say "  같음 ($(grep -c '^##' "${realBefore}")개 항목)"
     else
         say "  다름:"
-        diff "${realBefore}" "${realAfter}" | sed 's/^/    /'
+        diff "${realBefore}" "${realAfter}" | sed 's/^/    /' || true
         status=1
     fi
 

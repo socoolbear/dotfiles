@@ -1212,7 +1212,7 @@ buildOldBase() {
     SC=${prev}
 }
 
-# 확인되지 않은 것 — 깔린 cc-safety-net 판이 설계의 정책 파일 내용 (version 1 · secret_protection.enabled false) 을 받는가.
+# 확인되지 않은 것 — 깔린 cc-safety-net 판이 설계의 정책 파일 내용 (version 1 · secret_protection.enabled false · git.push-delete 규칙 off) 을 받는가.
 # 그 판의 CLI 로 사용자 범위 정책 검사만 한다 (쓰지 않음)
 probeSafetyNetPolicy() {
     local log="${LOGS}/밑바탕-safety-net-policy.log"
@@ -1222,7 +1222,7 @@ probeSafetyNetPolicy() {
 
     root=$(jq -r '[.plugins["cc-safety-net@cc-marketplace"][]? | .installPath] | last // empty' "$(installedFile)")
     version=$(jq -r '[.plugins["cc-safety-net@cc-marketplace"][]? | .version] | last // "?"' "$(installedFile)")
-    printf '%s\n' '{"version": 1, "secret_protection": {"enabled": false}}' >"${proposal}"
+    printf '%s\n' '{"version": 1, "secret_protection": {"enabled": false}, "destructive_command_protection": {"overrides": {"git.push-delete": "off"}}}' >"${proposal}"
     inSandbox /bin/bash -c 'cd "${HOME}" && node "$0/dist/bin/cc-safety-net.js" policy check --global "$1"' "${root}" "${proposal}" \
         </dev/null >"${log}" 2>&1 || rc=$?
 
@@ -1565,7 +1565,7 @@ checkPolicyFile() {
     check "policy.json 있음" test -f "${file}"
     check "policy.json 권한 600" bash -c '[[ "$(stat -f %Lp "$1")" == 600 ]]' bash "${file}"
     check "~/.cc-safety-net 권한 700" bash -c '[[ "$(stat -f %Lp "$1")" == 700 ]]' bash "${dir}"
-    check "policy.json 내용 (비밀 파일 보호 끔)" bash -c 'jq -e ".version == 1 and .secret_protection.enabled == false" "$1"' bash "${file}"
+    check "policy.json 내용 (비밀 파일 보호 끔 · 원격 브랜치 삭제 규칙 끔)" bash -c 'jq -e ".version == 1 and .secret_protection.enabled == false and .destructive_command_protection.overrides[\"git.push-delete\"] == \"off\"" "$1"' bash "${file}"
 }
 
 # 지금 스크립트의 알려진 결함 (설계 B1 · B2 · M8) 이 로그에 보이면 남긴다
@@ -1607,22 +1607,29 @@ scenarioN2() {
     stateFp "${LOGS}/n2-after.fp"
     checkSameFp "멱등 (N1 뒤 지문과 같음)" "${LOGS}/n1-after.fp" "${LOGS}/n2-after.fp"
     checkCommon harness-reset
+    check "정책 파일에 원격 브랜치 삭제 규칙 끄기가 있어 경고 없음" bash -c '! grep -qF "원격 브랜치 삭제 규칙 끄기가 없다" "$1"' bash "${LAST_LOG}"
     saveSnap n2-after
 }
 
 scenarioN3() {
     local settings="${W}/home/.claude/settings.json"
+    local policy="${W}/home/.cc-safety-net/policy.json"
+    local oldPolicy='{"version": 1, "secret_protection": {"enabled": false}}'
 
     restoreSnap base
     addNodeShim
     mkdir -p "${W}/home/.claude"
     printf '{\n  "permissions": {\n    "defaultMode": "auto"\n  }\n}\n' >"${W}/home/.claude/settings.json"
+    [[ -d "${W}/home/.cc-safety-net" ]] || mkdir -m 700 "${W}/home/.cc-safety-net"
+    printf '%s\n' "${oldPolicy}" >"${policy}"
     fetchScript harness-reset
     runApply apply harness-reset
-    checkRc "apply (실파일 settings 가 먼저 있음)" 0
+    checkRc "apply (실파일 settings · 원격 브랜치 삭제 규칙 끄기 없는 정책 파일이 먼저 있음)" 0
     noteKnownDefects
     checkCommon harness-reset
     check "archive 에 먼저 있던 settings.json" archiveHasMember "${settings#/}"
+    check "먼저 있던 정책 파일 그대로" bash -c '[[ "$(cat "$1")" == "$2" ]]' bash "${policy}" "${oldPolicy}"
+    check "정책 파일에 원격 브랜치 삭제 규칙 끄기가 없다는 경고" grep -qF "원격 브랜치 삭제 규칙 끄기가 없다" "${LAST_LOG}"
 }
 
 archiveHasMember() {

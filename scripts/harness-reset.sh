@@ -75,7 +75,7 @@ readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
 readonly SAFETY_NET="cc-safety-net@cc-marketplace"
 readonly SAFETY_NET_REVIEWED="2.8.1 2.9.1"
 readonly SAFETY_NET_POLICY="${HOME}/.cc-safety-net/policy.json"
-readonly SAFETY_NET_POLICY_JSON='{"version": 1, "secret_protection": {"enabled": false}}'
+readonly SAFETY_NET_POLICY_JSON='{"version": 1, "secret_protection": {"enabled": false}, "destructive_command_protection": {"overrides": {"git.push-delete": "off"}}}'
 
 # 짧은 PATH (launchd · 터미널 앱이 띄운 비대화형 셸) 에서 안전 훅이 node 를 찾는 경로 — zsh/zshenv 가 mise shims 를 넣는다
 readonly SHORT_PATH="${HOME}/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -1164,8 +1164,9 @@ isSafetyNetReviewed() {
     [[ -n "$1" && " ${SAFETY_NET_REVIEWED} " == *" $1 "* ]]
 }
 
-# ~/.cc-safety-net/policy.json (비밀 파일 보호 끄기) 이 없을 때만, 깔린 cc-safety-net 이 검토한 판일 때만 만든다 (claude/Readme.md).
-# 가드가 링크 정책 파일을 거부하므로 링크면 (끊긴 것 포함) 건드리지 않고 알린다. 판이 다르면 형식이 바뀌었을 수 있어 만들지 않는다
+# ~/.cc-safety-net/policy.json (비밀 파일 보호 끄기 · 원격 브랜치 삭제 규칙 끄기) 이 없을 때만, 깔린 cc-safety-net 이 검토한 판일 때만 만든다 (claude/Readme.md).
+# 가드가 링크 정책 파일을 거부하므로 링크면 (끊긴 것 포함) 건드리지 않고 알린다. 판이 다르면 형식이 바뀌었을 수 있어 만들지 않는다.
+# 이미 있는 파일은 덮어쓰지 않고, 원격 브랜치 삭제 규칙 끄기가 없으면 직접 더하라고 알린다
 ensureSafetyNetPolicy() {
     local dir version
 
@@ -1178,6 +1179,8 @@ ensureSafetyNetPolicy() {
 
     if [[ -e "${SAFETY_NET_POLICY}" ]]; then
         say "  cc-safety-net 정책 파일이 이미 있음 — 그대로 둔다"
+        jq -e '.destructive_command_protection.overrides["git.push-delete"] == "off"' "${SAFETY_NET_POLICY}" >/dev/null 2>&1 \
+            || warn "${SAFETY_NET_POLICY} 에 원격 브랜치 삭제 규칙 끄기가 없다 — 직접 더할 것: \"destructive_command_protection\": {\"overrides\": {\"git.push-delete\": \"off\"}} (claude/Readme.md)"
         return 0
     fi
 
@@ -1203,7 +1206,7 @@ ensureSafetyNetPolicy() {
     (umask 077 && printf '%s\n' "${SAFETY_NET_POLICY_JSON}" >"${SAFETY_NET_POLICY}")
     chmod 600 "${SAFETY_NET_POLICY}"
     POLICY_CREATED=1
-    say "  cc-safety-net 정책 파일을 만듦 (비밀 파일 보호 끔): ${SAFETY_NET_POLICY}"
+    say "  cc-safety-net 정책 파일을 만듦 (비밀 파일 보호 끔 · 원격 브랜치 삭제 규칙 끔): ${SAFETY_NET_POLICY}"
 }
 
 # marketplace remove 가 지운 남길 플러그인의 데이터를 백업에서 되살린다 (없거나 다시 깔며 빈 폴더가 된 것만)
@@ -1713,7 +1716,7 @@ applyHarness() {
     printTopAlerts
     printHumanChecks
     reportSafetyNetVersion
-    [[ -z "${POLICY_CREATED}" ]] || say "  비밀 파일 보호를 끄는 정책 파일을 만들었다: ${SAFETY_NET_POLICY}"
+    [[ -z "${POLICY_CREATED}" ]] || say "  비밀 파일 보호 · 원격 브랜치 삭제 규칙을 끄는 정책 파일을 만들었다: ${SAFETY_NET_POLICY}"
     printWarnings
 
     if [[ -n "${DRY_RUN}" ]]; then

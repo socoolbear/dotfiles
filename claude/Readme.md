@@ -29,7 +29,9 @@
   - `zsh/zshenv` 가 mise shims 를 PATH 앞에 넣는다 — node 는 zshrc 의 `mise activate` 로만 들어와 비대화형 셸에는 없었다. mise 문서는 로그인 프로필의 `mise activate --shims` 를 권하지만 `zsh -c` 는 프로필을 읽지 않아 모든 zsh 가 읽는 zshenv 에 둔다 (mise 를 부르지 않고 폴더만 봄). 대화형 셸은 `mise activate` 가 실제 설치 폴더를 그 앞에 둬 그대로다
   - 세션 시작 훅 `claude/scripts/hook-env-check.sh` 가 훅과 같은 PATH 에서 `node --version` 이 실패하면 경고를 띄우고 모델에게 첫 답에서 알리게 한다 (막지는 않음)
   - 장비 점검 (`machine.sh` §7) 이 짧은 PATH 의 `zsh -c` · `zsh -lc` 에서 node 를 못 찾으면 FAIL
-- 비밀 파일 보호는 끈다 — `~/.cc-safety-net/policy.json` 에 `{"version": 1, "secret_protection": {"enabled": false}}`. 켜 두면 `.env` 읽기·수정 (`op inject` 포함) 이 막힌다. 가드가 심링크 정책 파일을 거부해 dotfiles 밖 로컬 파일로 둔다
+- 비밀 파일 보호와 원격 브랜치 삭제 규칙은 끈다 — `~/.cc-safety-net/policy.json` 에 `{"version": 1, "secret_protection": {"enabled": false}, "destructive_command_protection": {"overrides": {"git.push-delete": "off"}}}`. 켜 두면 `.env` 읽기·수정 (`op inject` 포함) 이 막힌다. 가드가 심링크 정책 파일을 거부해 dotfiles 밖 로컬 파일로 둔다
+  - `git.push-delete` 끄기: 사용자가 승인한 원격 브랜치 삭제 (`git push --delete` 등) 를 세션이 직접 하게 한다 (2026-12-09 사용자 결정). 그 장비의 모든 세션 · 저장소에서 원격 브랜치 · 태그 삭제가 막히지 않는다 — force push (`git.push-force`) · 로컬 브랜치 강제 삭제 (`git.branch-force-delete`) · 작업 폴더 밖 재귀 삭제는 그대로 막히고, 삭제에 사용자 승인이 필요하다는 것은 전역 규칙이 맡는다. 되돌리려면 그 항목을 지운다
+  - 먼저 정책 파일을 만든 장비는 `harness-reset.sh apply` 가 덮어쓰지 않고, 이 항목이 없으면 직접 더하라고 경고한다
 - 새 장비: `make sync` 는 마켓플레이스를 등록하지 않는다. `make fresh` 뒤 `scripts/harness-reset.sh apply` 가 `settings.json` 에 선언된 마켓플레이스 등록 · 설치와 위 `policy.json` 작성 (없을 때만, 깔린 판이 검토한 판일 때만 — 폴더 700 · 파일 600) 을 한다 (`settings.json` 은 떠 두었다 되돌려 손볼 것 없음). 판이 다르거나 정책 파일이 링크면 만들지 않고 경고하니 그때만 손으로
 - v2.9.1 검토 (2026-12-07, 두 판의 설치 사본과 원본 저장소 태그 사이 소스를 읽어 비교 — 실행 검증 아님): 삭제 · git 파괴 명령 · 우회 감지 규칙과 정책 파일 형식은 그대로, 네트워크 호출 없음, Claude Code 에서 새로 막는 것 없음 (추가분은 다른 도구 · PowerShell · Linux 전용). 약해진 곳은 비밀 파일 보호 단계 안의 두 군데 (표준 모드에서 한 줄 인터프리터 코드 속 맨 단어, 리스트로 넘긴 실행 인자 밖의 문자열) 뿐이고 위 정책 파일로 그 단계를 끄므로 닿지 않는다 — 비밀 파일 보호를 다시 켤 때는 이 둘을 먼저 볼 것. 더 새 판이 깔린 장비는 `harness-reset.sh` 가 정책 파일을 만들지 않고 알리니, 그 판을 같은 기준으로 본 뒤 스크립트의 검토한 판에 더한다
 - 알려진 문제 (v2.8.1): 현재 폴더·저장소 루트에 대한 `rm -rf` 는 `rm.git-metadata` 로 판정되지만 메시지를 만들다 오류가 나서 화면에는 `analysis.failed-closed` 로 보인다 (막히는 결과는 맞고, 기록에는 원래 규칙이 남는다)

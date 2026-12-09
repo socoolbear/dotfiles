@@ -73,7 +73,10 @@ readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
 # 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다.
 # 검토한 판은 빈칸으로 나눠 적는다 — 먼저 깐 장비는 자동 갱신을 꺼 둬 옛 판에 머물고, 새로 등록하는 장비는 그때의 최신 판이 깔린다
 readonly SAFETY_NET="cc-safety-net@cc-marketplace"
-readonly SAFETY_NET_REVIEWED="2.8.1 2.9.1"
+readonly SAFETY_NET_REVIEWED="2.8.1 2.9.1 2.9.2"
+# 판=검토한 upstream plugin 브랜치 커밋 앞부분 — 적힌 판은 깔린 커밋 (installed_plugins.json 의 gitCommitSha) 까지 맞아야 정책 파일을 만든다.
+# 이 목록을 두기 전에 검토한 판 (2.8.1 · 2.9.1) 은 판만 본다
+readonly SAFETY_NET_REVIEWED_COMMITS="2.9.2=53ea55a3"
 readonly SAFETY_NET_POLICY="${HOME}/.cc-safety-net/policy.json"
 readonly SAFETY_NET_POLICY_JSON='{"version": 1, "secret_protection": {"enabled": false}, "destructive_command_protection": {"overrides": {"git.push-delete": "off", "git.branch-force-delete": "off"}}}'
 
@@ -1164,6 +1167,19 @@ isSafetyNetReviewed() {
     [[ -n "$1" && " ${SAFETY_NET_REVIEWED} " == *" $1 "* ]]
 }
 
+# 인자: 판 · 깔린 커밋 — SAFETY_NET_REVIEWED_COMMITS 에 그 판이 있으면 커밋이 검토한 커밋으로 시작하는가 (없으면 참)
+isSafetyNetCommitReviewed() {
+    local entry
+
+    for entry in ${SAFETY_NET_REVIEWED_COMMITS}; do
+        [[ "${entry%%=*}" == "$1" ]] || continue
+        [[ "$2" == "${entry#*=}"* ]] && return 0
+        return 1
+    done
+
+    return 0
+}
+
 # 이미 있는 정책 파일에 SAFETY_NET_POLICY_JSON 이 끄는 규칙 가운데 꺼져 있지 않은 것이 있으면 그 규칙을 짚어 직접 더하라고 알린다
 warnMissingPolicyOverrides() {
     local rule missing=""
@@ -1177,15 +1193,15 @@ warnMissingPolicyOverrides() {
 }
 
 # ~/.cc-safety-net/policy.json (비밀 파일 보호 끄기 · 원격 브랜치 삭제 · 로컬 브랜치 강제 삭제 규칙 끄기) 이 없을 때만, 깔린 cc-safety-net 이 검토한 판일 때만 만든다 (claude/Readme.md).
-# 가드가 링크 정책 파일을 거부하므로 링크면 (끊긴 것 포함) 건드리지 않고 알린다. 판이 다르면 형식이 바뀌었을 수 있어 만들지 않는다.
+# 링크면 (끊긴 것 포함) 건드리지 않고 알린다 — dotfiles 변경에 따라 정책이 바뀌지 않게 실파일로 둔다. 판 · 커밋이 검토한 것과 다르면 형식이 바뀌었을 수 있어 만들지 않는다.
 # 이미 있는 파일은 덮어쓰지 않고, 브랜치 삭제 규칙 끄기가 없으면 그 규칙을 짚어 직접 더하라고 알린다
 ensureSafetyNetPolicy() {
-    local dir version
+    local dir version commit
 
     dir=$(dirname "${SAFETY_NET_POLICY}")
 
     if [[ -L "${SAFETY_NET_POLICY}" ]]; then
-        warn "${SAFETY_NET_POLICY} 가 링크라 두었다 — 가드가 링크 정책 파일을 거부한다. 실파일로 바꿀 것 (claude/Readme.md)"
+        warn "${SAFETY_NET_POLICY} 가 링크라 두었다 — 링크로 두지 않는다 (dotfiles 변경에 따라 정책이 바뀌지 않게). 실파일로 바꿀 것 (claude/Readme.md)"
         return 0
     fi
 
@@ -1204,6 +1220,13 @@ ensureSafetyNetPolicy() {
 
     if ! isSafetyNetReviewed "${version}"; then
         warn "cc-safety-net 이 ${version:-설치 기록 없음} 이라 (검토한 판 ${SAFETY_NET_REVIEWED}) 정책 파일을 만들지 않았다 — 정책 파일 형식을 확인해 직접 ${SAFETY_NET_POLICY} (claude/Readme.md)"
+        return 0
+    fi
+
+    commit=$(installedField "${SAFETY_NET}" gitCommitSha)
+
+    if ! isSafetyNetCommitReviewed "${version}" "${commit}"; then
+        warn "cc-safety-net ${version} 의 깔린 커밋 ${commit:0:8} 이 검토한 커밋 (${SAFETY_NET_REVIEWED_COMMITS}) 과 달라 정책 파일을 만들지 않았다 — 그 커밋을 같은 기준으로 본 뒤 직접 ${SAFETY_NET_POLICY} (claude/Readme.md)"
         return 0
     fi
 

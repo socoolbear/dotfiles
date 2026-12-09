@@ -1545,15 +1545,26 @@ scenarioN0() {
     checkSameFp "지문 그대로" "${fp}.before" "${fp}.after"
 }
 
-# 설계: 깔린 cc-safety-net 이 검토한 판 (harness-reset.sh 의 SAFETY_NET_REVIEWED — 빈칸으로 나눈 목록) 일 때만 만들고, 판이 다르면 만들지 않고 경고
+# 설계: 깔린 cc-safety-net 이 검토한 판 (harness-reset.sh 의 SAFETY_NET_REVIEWED — 빈칸으로 나눈 목록) 일 때만 만들고, 판이 다르면 만들지 않고 경고.
+# SAFETY_NET_REVIEWED_COMMITS 에 적힌 판은 깔린 커밋까지 맞아야 만든다
 checkPolicyFile() {
     local dir="${W}/home/.cc-safety-net"
     local file="${dir}/policy.json"
-    local version reviewed
+    local version reviewed commits commit entry
 
     reviewed=$(sed -n 's/^readonly SAFETY_NET_REVIEWED="\(.*\)"$/\1/p' "${HR_SOURCE}")
+    commits=$(sed -n 's/^readonly SAFETY_NET_REVIEWED_COMMITS="\(.*\)"$/\1/p' "${HR_SOURCE}")
 
     version=$(jq -r '[.plugins["cc-safety-net@cc-marketplace"][]? | select(.scope == "user") | .version] | last // ""' "$(installedFile)" 2>/dev/null || true)
+    commit=$(jq -r '[.plugins["cc-safety-net@cc-marketplace"][]? | select(.scope == "user") | .gitCommitSha] | last // ""' "$(installedFile)" 2>/dev/null || true)
+
+    for entry in ${commits}; do
+        [[ "${entry%%=*}" == "${version}" && "${commit}" != "${entry#*=}"* ]] || continue
+        record note "cc-safety-net ${version} 의 깔린 커밋 ${commit:0:8} 이 검토한 커밋 ${entry#*=} 아님 — 정책 파일을 만들지 않는 쪽을 확인"
+        check "policy.json 안 만듦 (커밋이 다름)" bash -c '[[ ! -e "$1" ]]' bash "${file}"
+        check "커밋이 달라 만들지 않았다는 경고" grep -qE '정책 파일을 만들지 않았다' "${LAST_LOG}"
+        return 0
+    done
 
     if [[ -z "${version}" || " ${reviewed} " != *" ${version} "* ]]; then
         record note "cc-safety-net 이 ${version:-설치 안 됨} (검토한 판 ${reviewed:-모름} 아님) — 정책 파일을 만들지 않는 쪽을 확인"

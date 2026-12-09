@@ -1,13 +1,13 @@
 #!/bin/bash
 #
 # harness-reset.sh 격리 시험 틀 — 이 장비의 실제 설정을 건드리지 않고 apply · rollback 을 처음부터 끝까지 돌려 본다.
-# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤).
+# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go).
 #
 # 사용:
-#   harness-reset-test.sh [--root <폴더>] [--keep] [--suite N|O|M|all] [--only <시나리오>]
+#   harness-reset-test.sh [--root <폴더>] [--keep] [--suite N|O|M|G|all] [--only <시나리오>]
 #     --root   시험 루트 (기본 mktemp -d). 실제 홈 아래 · git 작업 트리 안이면 시작하지 않는다. 없거나 빈 폴더만 받는다
 #     --keep   끝나도 시험 루트를 남긴다 (기본: 정상으로 끝나면 지움, 틀이 중간에 멈추면 남김)
-#     --suite  N · O · M · all (기본 all). 앞 묶음이 깨져도 뒤 묶음을 돌린다
+#     --suite  N · O · M · G · all (기본 all). 앞 묶음이 깨져도 뒤 묶음을 돌린다
 #     --only   시나리오 하나 (예: O1). 앞 시나리오의 상태가 필요하면 그것부터 돈다
 #   환경 변수: CC_MARKETPLACE_SRC — cc-marketplace 체크아웃 (기본: 이 저장소 옆 ../cc-marketplace)
 #
@@ -105,12 +105,12 @@ parseArgs() {
                 ;;
             --keep) KEEP=1 ;;
             --suite)
-                [[ "${2:-}" =~ ^(N|O|M|all)$ ]] || { usage >&2; exit 2; }
+                [[ "${2:-}" =~ ^(N|O|M|G|all)$ ]] || { usage >&2; exit 2; }
                 SUITE=$2
                 shift
                 ;;
             --only)
-                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-6])$ ]] || { usage >&2; exit 2; }
+                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-6]|G[1-4])$ ]] || { usage >&2; exit 2; }
                 ONLY=$2
                 shift
                 ;;
@@ -391,7 +391,8 @@ makeBin() {
 
     writeFakeCommand
 
-    for name in launchctl defaults osascript sudo security ssh op brew chsh killall open mise gh curl wget tmux; do
+    # pbcopy — go 가 결과 요약을 넣는다. 실제 클립보드를 건드리지 않게 가짜로
+    for name in launchctl defaults osascript sudo security ssh op brew chsh killall open mise gh curl wget tmux pbcopy; do
         ln -s "${LIB}/fake" "${BIN}/${name}"
         ln -s "${LIB}/fake" "${BIN_NONODE}/${name}"
     done
@@ -1943,6 +1944,159 @@ scenarioM6() {
 }
 
 #--------------------------------------------------------------------------
+# 시나리오 — 묶음 G (병합 뒤 한 줄 진입점 go — curl … | bash -s go 를 파이프로 흉내)
+#--------------------------------------------------------------------------
+
+# 인자: 단계 이름, 대답 파일 내용 ("-" = 대답 파일 없음, 터미널이 아닌 셸) — 꺼낸 스크립트를 파이프로 bash -s go 에 넣는다.
+# 대답은 터미널 대신 HARNESS_RESET_TTY 파일에서. rc 는 LAST_RC, 출력은 LAST_LOG
+runGo() {
+    local step=$1
+    local answer=$2
+    local tty="${W}/tmp/answer"
+
+    if [[ "${answer}" == "-" ]]; then
+        tty="${W}/tmp/no-tty"
+        rm -f "${tty}"
+    else
+        printf '%s\n' "${answer}" >"${tty}"
+    fi
+
+    LAST_LOG="${LOGS}/${SC}-${step}.log"
+    set +e
+    inSandbox ${HR_EXTRA[@]+"${HR_EXTRA[@]}"} HARNESS_RESET_TTY="${tty}" /bin/bash -c 'cd "${HOME}" && cat "$0" | /bin/bash -s go' "${W}/tmp/hr.sh" \
+        </dev/null >"${LAST_LOG}" 2>&1
+    LAST_RC=$?
+    set -e
+    record rc "${step}=${LAST_RC}"
+}
+
+reportFiles() {
+    ls -1 "${W}/home/.local/state/harness-reset"/report-*.md 2>/dev/null | LC_ALL=C sort
+}
+
+# 인자: 개수 — 결과 요약 파일이 그 수만큼 있는가
+reportCountIs() {
+    local count
+
+    count=$(reportFiles | grep -c . || true)
+    CHECK_DETAIL="${count}개"
+    [[ "${count}" == "$1" ]]
+}
+
+# 인자: 고정 문자열 — 마지막 결과 요약 파일에 있는가
+reportHas() {
+    local report
+
+    report=$(reportFiles | tail -1)
+    [[ -n "${report}" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
+    grep -qF -- "$1" "${report}"
+}
+
+pbcopyCalled() {
+    awk -F'\t' '$2 == "pbcopy" { found = 1 } END { exit !found }' "${W}/calls.log"
+}
+
+# go 가 꺼낸 스크립트 · apply 의 사본 폴더가 임시 폴더에 남지 않았는가 (성공 · 거절 · 막힘 때)
+noGoLeftovers() {
+    local left
+
+    left=$(find "${W}/tmp" -maxdepth 1 -name 'harness-reset.*' 2>/dev/null)
+    CHECK_DETAIL=${left}
+    [[ -z "${left}" ]]
+}
+
+# 인자: 단계 설명 접두 — 결과 요약을 남기고 클립보드에 넣었다고 알렸는가
+checkGoReported() {
+    check "$1: 요약 파일에 장비 이름" reportHas "testhost"
+    check "$1: 요약 파일에 대상 origin/master" reportHas "기본 브랜치 origin/master"
+    check "$1: 가짜 pbcopy 를 부름" pbcopyCalled
+    check "$1: 클립보드 안내 출력" grep -qF "클립보드에 복사했어요 — 메인 세션에 붙여 넣으세요" "${LAST_LOG}"
+    check "$1: 임시 파일 남지 않음" noGoLeftovers
+}
+
+scenarioG1() {
+    local fp="${LOGS}/G1"
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    echo "미커밋 파일" >"${W}/home/.dotfiles/untracked-test.txt"
+    stateFp "${fp}.before"
+    runGo go-blocked y
+    checkRc "사전 점검이 막음 (dotfiles 에 미추적 파일)" 1
+    stateFp "${fp}.after"
+    checkSameFp "지문 그대로 (막힘)" "${fp}.before" "${fp}.after"
+    check "막히면 묻지 않음" bash -c '! grep -qF "적용할까요" "$1"' bash "${LAST_LOG}"
+    check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
+    check "요약 파일 하나" reportCountIs 1
+    check "요약: 막힘" reportHas "- 결과: 막힘"
+    check "요약: 사전 점검의 막은 이유" reportHas "미커밋 · 미추적 변경"
+    checkGoReported "막힘"
+}
+
+scenarioG2() {
+    local fp="${LOGS}/G2"
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    stateFp "${fp}.before"
+    runGo go-refused n
+    checkRc "거절 (n)" 1
+    stateFp "${fp}.after-refused"
+    checkSameFp "지문 그대로 (거절)" "${fp}.before" "${fp}.after-refused"
+    check "한 번 물음" bash -c '[[ "$(grep -c "적용할까요" "$1")" == 1 ]]' bash "${LAST_LOG}"
+    check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
+    check "요약: 거절" reportHas "- 결과: 거절"
+    check "요약: 사전 점검 절" reportHas "## 사전 점검"
+    checkGoReported "거절"
+
+    : >"${W}/calls.log"
+    runGo go-no-tty -
+    checkRc "터미널이 아님 → 적용 안 함" 1
+    stateFp "${fp}.after-no-tty"
+    checkSameFp "지문 그대로 (터미널 아님)" "${fp}.before" "${fp}.after-no-tty"
+    check "요약: 터미널이 아님" reportHas "- 결과: 적용 안 함 (터미널이 아님)"
+    check "요약 파일 둘" reportCountIs 2
+}
+
+scenarioG3() {
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    runGo go-apply y
+    checkRc "go (y) — 옛 장비에 병합 뒤 기본 브랜치로 적용" 0
+    noteKnownDefects
+    checkCommon ""
+    checkMerged
+    checkRemoved
+    check "apply 를 --ref 없이 돌림 (로그 머리)" grep -qE '^===== .* apply +\(장비 testhost\) =====' "${LAST_LOG}"
+    check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
+    check "요약: 적용한 커밋 (dotfiles master)" reportHas "- 적용한 커밋: dotfiles master "
+    check "요약: 적용한 커밋 (개인 마켓플레이스)" reportHas "· ${MARKETPLACE} "
+    check "요약: 적용 뒤 점검 절" reportHas "## 적용 뒤 점검"
+    check "요약: 장비 점검 결과 줄" reportHas "장비 점검:"
+    check "요약: 사람이 볼 항목 절" reportHas "## 사람이 볼 항목"
+    checkGoReported "적용"
+    stateFp "${LOGS}/g3-after.fp"
+    saveSnap g3-after
+}
+
+scenarioG4() {
+    ensureSnap g3-after
+    restoreSnap g3-after
+    fetchScript master
+    runGo go-again y
+    checkRc "같은 한 줄 다시 (y)" 0
+    stateFp "${LOGS}/g4-after.fp"
+    checkSameFp "멱등 (G3 뒤 지문과 같음)" "${LOGS}/g3-after.fp" "${LOGS}/g4-after.fp"
+    checkCommon ""
+    check "요약 파일 둘 (G3 · G4)" reportCountIs 2
+    check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
+    checkGoReported "다시"
+}
+
+#--------------------------------------------------------------------------
 # 시나리오 돌리기 · 스냅샷 의존
 #--------------------------------------------------------------------------
 
@@ -1963,6 +2117,7 @@ ensureSnap() {
         old-merged) ensureOld; makeMerged old old-merged ;;
         o2-merged) ensureSnap o2-after; makeMerged o2-after o2-merged ;;
         m2-after) runScenario M2 ;;
+        g3-after) runScenario G3 ;;
         *) die "모르는 스냅샷: $1" ;;
     esac
 
@@ -2004,7 +2159,8 @@ scenariosOf() {
         N) echo "N0 N1 N2 N3 N4" ;;
         O) echo "O1 O2 O3 O4 O5 O6" ;;
         M) echo "M1 M2 M3 M4 M5 M6" ;;
-        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6" ;;
+        G) echo "G1 G2 G3 G4" ;;
+        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 G1 G2 G3 G4" ;;
     esac
 }
 

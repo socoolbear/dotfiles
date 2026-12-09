@@ -124,16 +124,16 @@ mise trust ~/.dotfiles/mise/config.toml
 
 `make sync` 가 `~/.claude/` 하위 (settings.json, scripts) 를 심링크합니다. 전역 규칙은 workstyle 플러그인의 것이라 dotfiles 가 걸지 않습니다 — 플러그인을 설치하면 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사하고, 그다음 세션부터 실립니다. 에이전트 · 스킬은 dotfiles 가 아니라 플러그인 (`enabledPlugins`) 이 싣습니다. dotfiles 를 깔 수 없는 장비와 조직 정책 (필요한 플러그인 선언) 은 비공개 워크스페이스 repo 의 `SETUP.md` 를 따릅니다.
 
-하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh apply` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (apply 가 새 규칙을 깐 뒤 받습니다).
+하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (스크립트가 새 규칙을 깐 뒤 받습니다). 이 스크립트와 아래 한 줄은 모든 장비에 적용한 뒤 지웁니다.
 
-- **새 장비**: `make fresh` 뒤 `bash ~/.dotfiles/scripts/harness-reset.sh apply` 한 번. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성을 이 스크립트가 합니다
-- **쓰던 장비**: 터미널 (Claude 세션 밖) 에서 아래 한 줄. 저장소를 먼저 받지 않고 원격 판의 스크립트만 꺼내 돌리므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다
+- **쓰던 장비 · 새 장비 (`make fresh` 뒤)**: 터미널 (Claude 세션 밖) 에서 아래 한 줄. 저장소를 먼저 받지 않으므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성도 이 스크립트가 합니다
 
   ```shell
-  f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
+  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go
   ```
 
-- 순서: 사전 점검 (명령 · node · 로그인 · 원격 접근 · 미커밋 변경 — 막히면 아무것도 바꾸지 않고 멈춤, 경고가 있으면 한 번 묻고 `--yes` 면 묻지 않음) → 백업 → 적용 → 적용 뒤 점검 (`machine.sh` · `doctor.sh`) → 사람이 볼 항목. 사전 점검만 보려면 `apply --dry-run`, 두 번 돌려도 남은 것만 합니다. 실패하면 그 자리에서 멈추고 "이어서 / 되돌리기" 명령을 한 줄씩 냅니다
+- 한 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → 막힘이 없으면 "적용할까요? [y/N]" 한 번 (경고도 이 질문 하나로) → 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣음 — 메인 세션에 그대로 붙여 넣습니다
+- 다시 쳐도 남은 것만 하고 (할 일이 없으면 점검만), 실패하면 원인을 고친 뒤 같은 한 줄을 다시 칩니다. 단계를 따로 돌리려면 `bash ~/.dotfiles/scripts/harness-reset.sh apply [--dry-run] [--yes]` · `rollback <archive>` (`--help`)
 - taskspace 워크스페이스 (`~/code/personal` · 회사 workspace 와 그 아래) 는 점검만 하고 반영은 하지 않습니다 — 반영이 남았다고 나오면 그 워크스페이스에서 세션을 열어 taskspace upgrade
 
 `make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치합니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).

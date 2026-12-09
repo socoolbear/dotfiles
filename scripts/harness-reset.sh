@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 #
 # 하네스 reset — 장비마다 하는 단계 (백업 · 자동 갱신 잠금 · 새 구성 설치 · 걷어냄 · 회사 workspace 받기 · 확인) 를 명령 하나로 한다.
-# 모든 장비에 적용한 뒤 지운다. 다음 정리 때는 아래 배열만 고쳐 쓴다.
+# 모든 장비에 적용한 뒤 지운다 — 한 줄 진입점 (go) 도 이 파일 안이라 함께 사라지고, 문서의 한 줄 명령도 그때 지운다.
+# 다음 정리 때는 아래 배열만 고쳐 쓴다.
 #
 # 회사 workspace 는 이 스크립트 apply 로만 받는다 (먼저 손으로 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킨다).
 #
 # 사용:
 #   harness-reset.sh apply [--ref <브랜치>] [--dry-run] [--yes]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
 #   harness-reset.sh rollback <archive> [--dry-run]               apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
+#   harness-reset.sh go                                           다른 장비의 한 줄 진입점 — 기본 브랜치로 사전 점검 (dry-run) → 한 번 묻고 → apply → 결과 요약 (파일 · 클립보드)
 #   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다. 사전 점검은 실제 실행과 같게 돈다 (git fetch 포함)
 #              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다.
 #               Claude Code 를 한 번도 안 띄운 장비는 사전 점검의 claude auth status 가 빈 설정 파일을, python3 확인이 캐시 폴더를 만든다)
 #   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다 (표준입력이 터미널이 아니면 원래 묻지 않는다)
 # Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
-# 다른 장비에서는 저장소를 먼저 받지 않고 원격 판의 스크립트만 꺼내 돌린다 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다).
-# bash <(git show …) 꼴은 쓰지 않는다 — 시작할 때 자신을 복사하는데 그 꼴은 빈 파일이 복사된다:
+# 다른 장비에서는 저장소를 먼저 받지 않고 터미널에서 한 줄 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다):
+#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go
+# go 는 표준입력으로 읽혀도 되게 자신을 복사하지 않는다 — fetch 한 뒤 원격 기본 브랜치의 스크립트를 임시 파일로 꺼내 apply 를 돌리고,
+# 대답은 표준입력이 아니라 터미널 (/dev/tty) 에서 받는다. apply · rollback 을 직접 부를 때는 bash <(git show …) 꼴을 쓰지 않는다
+# (시작할 때 자신을 복사하는데 그 꼴은 빈 파일이 복사된다):
 #   f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
 # 사전 점검만 보려면 apply --dry-run, 적용 뒤 점검만 다시 보려면 apply 를 다시 돌린다 (할 일이 없으면 점검만 돈다)
 #
@@ -33,7 +38,8 @@
 #
 # 시험용으로 바꿀 수 있는 경로: HOME · DOTFILES_DIR · WORKSPACE_DIR · CLAUDE_CONFIG_DIR · XDG_CONFIG_HOME · HARNESS_RESET_BACKUP_DIR · HARNESS_RESET_HOST
 #   HARNESS_RESET_TASKSPACES — 점검할 taskspace 워크스페이스 (콜론으로 나눔, 기본 ~/code/personal. 회사 workspace 자신 · 그 바로 아래 폴더는 늘 본다)
-# 로그: ~/.local/state/harness-reset/<날짜>.log (dry-run 은 표준출력만)
+#   HARNESS_RESET_TTY — go 가 대답을 읽는 곳 (기본 /dev/tty)
+# 로그: ~/.local/state/harness-reset/<날짜>.log (dry-run 은 표준출력만). go 의 결과 요약: ~/.local/state/harness-reset/report-<시각>.md
 
 set -euo pipefail
 
@@ -208,11 +214,14 @@ usage() {
       사전 점검에서 막히면 아무것도 바꾸지 않고 rc 1. 사전 점검만 보려면 --dry-run
   harness-reset.sh rollback <archive> [--dry-run]
       apply 가 만든 백업 (~/backup_dotfiles/harness-<날짜>-<장비>.tar.gz) 으로 옛 하네스에 돌린다
+  harness-reset.sh go
+      다른 장비의 한 줄 진입점 — fetch → 기본 브랜치로 사전 점검 (dry-run) → 막힘이 없으면 한 번 묻고 → apply
+      → 결과 요약을 ~/.local/state/harness-reset/report-<시각>.md 에 남기고 클립보드에 넣는다
   --dry-run  상태를 읽기만 하고 할 일을 출력한다 (잠금 · 백업 · 로그 파일도 만들지 않는다)
   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다
 
-다른 장비에서 (저장소를 먼저 받지 않고 원격 판의 스크립트로):
-  f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
+다른 장비에서 (터미널에서 한 줄 — 저장소를 먼저 받지 않는다):
+  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go
 
 회사 workspace 는 이 스크립트 apply 로만 받는다 (먼저 손으로 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킨다).
 EOF
@@ -1977,6 +1986,197 @@ rollbackHarness() {
 }
 
 #--------------------------------------------------------------------------
+# go — 다른 장비에서 치는 한 줄의 진입점 (curl … | bash -s go)
+# 표준입력으로 읽혀 자기 파일이 없을 수 있다 — 자신을 복사하지 않고, 원격 기본 브랜치의 스크립트를 임시 파일로 꺼내 apply 를 따로 돌린다.
+# 대답은 터미널에서 받는다 (표준입력은 스크립트가 흘러 들어온 파이프)
+#--------------------------------------------------------------------------
+
+readonly GO_LINE="curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go"
+readonly GO_TTY="${HARNESS_RESET_TTY:-/dev/tty}"
+
+GO_SCRIPT=""
+GO_KEEP_SCRIPT=""
+GO_PREFLIGHT=""
+GO_APPLY=""
+
+# 적용이 실패 · 중단되면 꺼낸 스크립트는 남긴다 — apply 가 낸 "이어서 / 되돌리기" 줄이 그 파일을 가리킨다
+# shellcheck disable=SC2329 # trap 으로 부른다
+removeGoFiles() {
+    local file
+
+    for file in "${GO_PREFLIGHT}" "${GO_APPLY}"; do
+        [[ -z "${file}" ]] || rm -f "${file}"
+    done
+
+    [[ -n "${GO_KEEP_SCRIPT}" || -z "${GO_SCRIPT}" ]] || rm -f "${GO_SCRIPT}"
+}
+
+# 원격 기본 브랜치를 TARGET 에 — 찾지 못했거나 아직 옛 구성이면 1
+pickGoTarget() {
+    TARGET=$(defaultBranchOf "${DOTFILES_DIR}")
+    [[ -n "${TARGET}" ]] && isNewTree "${TARGET}"
+}
+
+canAsk() {
+    (: <"${GO_TTY}") 2>/dev/null
+}
+
+# 인자: 출력 파일, 표준입력, 스크립트 인자... — 꺼낸 스크립트를 돌려 화면과 파일에 함께 낸다 (rc 는 스크립트의 것)
+runTargetScript() {
+    local out=$1
+    local input=$2
+    shift 2
+
+    "${BASH}" "${GO_SCRIPT}" "$@" <"${input}" 2>&1 | tee "${out}"
+}
+
+# 인자: 출력 파일, 시작 줄 정규식, 끝 줄 정규식 ("" = 파일 끝) — 그 사이 줄 (시작 줄은 빼고)
+sliceOutput() {
+    [[ -s "$1" ]] || return 0
+    awk -v start="$2" -v stop="$3" 'on && stop != "" && $0 ~ stop { exit } on { print } $0 ~ start { on = 1 }' "$1"
+}
+
+# 사전 점검의 경고 수 안내 (없으면 빈 값)
+cautionNote() {
+    local count
+
+    count=$(sed -n 's/^  경고 \([0-9][0-9]*\)건 — 계속할 수 있음:$/\1/p' "${GO_PREFLIGHT}" | head -1)
+    [[ -z "${count}" ]] || printf ' (경고 %s건은 위에)' "${count}"
+}
+
+# dotfiles 와 개인 마켓플레이스 사본의 지금 커밋
+currentCommits() {
+    local location=""
+
+    printf 'dotfiles %s %s' "$(currentBranchOf "${DOTFILES_DIR}")" "$(git -C "${DOTFILES_DIR}" log -1 --format='%h %s' 2>/dev/null || true)"
+
+    if command -v jq >/dev/null 2>&1; then
+        location=$(marketplaceLocation "${MARKETPLACE}" 2>/dev/null || true)
+    fi
+
+    [[ -n "${location}" ]] || return 0
+    printf ' · %s %s' "${MARKETPLACE}" "$(git -C "${location}" log -1 --format='%h %s' 2>/dev/null || true)"
+}
+
+# 인자: 제목, 내용 — 내용이 있을 때만 코드 블록으로
+# shellcheck disable=SC2016 # 백틱은 코드 블록 표시 글자
+printReportSection() {
+    [[ -n "$2" ]] || return 0
+
+    printf '\n## %s\n\n```\n%s\n```\n' "$1" "$2"
+}
+
+# 인자: 결과, 다음 할 일 — 결과 요약 파일을 쓰고 경로를 출력한다
+writeGoReport() {
+    local result=$1
+    local next=$2
+    local report target="" rollbackLine=""
+
+    report="${STATE_DIR}/report-$(date +%Y%m%d-%H%M%S).md"
+    mkdir -p "${STATE_DIR}"
+
+    if [[ -n "${TARGET}" ]]; then
+        target="origin/${TARGET} $(git -C "${DOTFILES_DIR}" log -1 --format='%h %s' "origin/${TARGET}" 2>/dev/null || true)"
+    fi
+
+    if [[ -s "${GO_APPLY}" ]]; then
+        rollbackLine=$(sed -n 's/^ *옛 하네스로 되돌리기: //p' "${GO_APPLY}" | head -1)
+    fi
+
+    {
+        say "# 하네스 적용 결과 — ${HOST} · $(date '+%Y-%m-%d %H:%M')"
+        say ""
+        say "- 결과: ${result}"
+        say "- 장비: ${HOST} · $(uname -m) · macOS $(sw_vers -productVersion 2>/dev/null || echo '?')"
+        say "- 대상: dotfiles 기본 브랜치 ${target:-정하지 못함}"
+
+        if [[ "${result}" == 적용* ]]; then
+            say "- 적용한 커밋: $(currentCommits)"
+        else
+            say "- 지금 커밋 (적용 안 함): $(currentCommits)"
+        fi
+
+        [[ -z "${next}" ]] || say "- 다음 할 일: ${next}"
+        [[ -z "${rollbackLine}" ]] || say "- 옛 하네스로 되돌리기: ${rollbackLine}"
+        [[ ! -s "${GO_APPLY}" ]] || say "- 로그: ${LOG}"
+        printReportSection "사전 점검" "$(sliceOutput "${GO_PREFLIGHT}" '^== 1/9 사전 점검' '^== ')"
+        printReportSection "적용 뒤 점검 (장비 점검 · dotfiles 점검)" "$(sliceOutput "${GO_APPLY}" '^== 8/9 ' '^== 9/9 ' | grep -E '(장비 점검|dotfiles 점검)' || true)"
+        printReportSection "사람이 볼 항목" "$(sliceOutput "${GO_APPLY}" '^== 9/9 ' '')"
+
+        if [[ "${result}" == "적용 실패"* ]]; then
+            printReportSection "실패 — 마지막 출력" "$(tail -25 "${GO_APPLY}")"
+        fi
+    } >"${report}"
+
+    printf '%s\n' "${report}"
+}
+
+# 인자: rc, 결과, 다음 할 일 — 결과 요약을 남기고 클립보드에 넣은 뒤 끝낸다
+finishGo() {
+    local status=$1
+    local report
+
+    report=$(writeGoReport "$2" "$3")
+    say ""
+    grep '^- ' "${report}"
+    say ""
+    say "결과 요약: ${report}"
+
+    if command -v pbcopy >/dev/null 2>&1 && pbcopy <"${report}"; then
+        say "클립보드에 복사했어요 — 메인 세션에 붙여 넣으세요"
+    else
+        say "클립보드에 넣지 못했어요 — 위 파일 내용을 메인 세션에 붙여 넣으세요"
+    fi
+
+    exit "${status}"
+}
+
+goHarness() {
+    local answer=""
+    local rc=0
+    local blocked="막힘 (아무것도 바꾸지 않음)"
+
+    trap removeGoFiles EXIT
+    trap 'exit 130' INT TERM
+    say "하네스 적용 — 장비 ${HOST} · ${DOTFILES_DIR}"
+
+    isDotfilesRepo || finishGo 1 "${blocked}" "dotfiles 저장소가 없다 (${DOTFILES_DIR}) — 새 장비면 make fresh 뒤 같은 한 줄을 다시 친다"
+    say "  원격 dotfiles 받는 중 (git fetch — 1Password 승인 창이 뜰 수 있다)"
+    git -C "${DOTFILES_DIR}" fetch --quiet --tags origin \
+        || finishGo 1 "${blocked}" "dotfiles 원격을 받지 못했다 (git fetch) — 네트워크 · SSH (1Password 승인) 를 확인한 뒤 같은 한 줄을 다시 친다"
+    pickGoTarget \
+        || finishGo 1 "${blocked}" "원격 dotfiles 의 기본 브랜치 (${TARGET:-못 찾음}) 가 아직 새 구성이 아니다 — 병합 · push 를 확인한 뒤 같은 한 줄을 다시 친다"
+
+    GO_SCRIPT=$(makeTempFile)
+    git -C "${DOTFILES_DIR}" show "origin/${TARGET}:scripts/harness-reset.sh" >"${GO_SCRIPT}" \
+        || finishGo 1 "${blocked}" "origin/${TARGET} 에서 스크립트를 꺼내지 못했다 — 같은 한 줄을 다시 친다"
+
+    step "사전 점검 (dry-run) — origin/${TARGET} 의 스크립트, 아무것도 바꾸지 않는다"
+    GO_PREFLIGHT=$(makeTempFile)
+    runTargetScript "${GO_PREFLIGHT}" /dev/null apply --dry-run || rc=$?
+    (( rc == 0 )) || finishGo 1 "${blocked}" "사전 점검이 막았다 (사전 점검의 x 줄) — 그 이유를 고친 뒤 같은 한 줄을 다시 친다"
+    canAsk || finishGo 1 "적용 안 함 (터미널이 아님)" "대답을 받을 터미널이 없다 — 터미널에서 같은 한 줄을 친다"
+
+    printf '\n사전 점검을 통과했습니다%s. 적용할까요? [y/N] ' "$(cautionNote)"
+    read -r answer <"${GO_TTY}" || true
+
+    case "${answer}" in
+        y | Y | yes | YES) ;;
+        *) finishGo 1 "거절 (아무것도 바꾸지 않음)" "적용하려면 같은 한 줄을 다시 친다" ;;
+    esac
+
+    # 경고는 위 질문으로 이미 물었으므로 --yes. 적용이 끝나기 전에 끊기면 꺼낸 스크립트를 남긴다
+    step "적용"
+    GO_APPLY=$(makeTempFile)
+    GO_KEEP_SCRIPT=1
+    rc=0
+    runTargetScript "${GO_APPLY}" "${GO_TTY}" apply --yes || rc=$?
+    (( rc == 0 )) || finishGo "${rc}" "적용 실패 (멈춘 단계까지 바뀜)" "실패 출력의 원인을 고친 뒤 같은 한 줄을 다시 친다 — 남은 것만 한다 (${GO_LINE})"
+    GO_KEEP_SCRIPT=""
+    finishGo 0 "적용 완료" "새 세션을 열어 사람이 볼 항목을 확인한다"
+}
+
+#--------------------------------------------------------------------------
 # main
 #--------------------------------------------------------------------------
 
@@ -2008,6 +2208,9 @@ parseArgs() {
 
     case "${COMMAND}" in
         apply) ;;
+        go)
+            [[ -z "${DRY_RUN}" ]] || { usage >&2; exit 2; }
+            ;;
         rollback)
             [[ -n "${ARCHIVE}" ]] || { usage >&2; exit 2; }
             [[ "${ARCHIVE}" == /* ]] || ARCHIVE="${PWD}/${ARCHIVE}"
@@ -2019,6 +2222,9 @@ parseArgs() {
 
 main() {
     parseArgs "$@"
+
+    # go 는 apply 를 따로 돌리므로 자기 복사 · 트랩 · 잠금 없이 바로 간다
+    [[ "${COMMAND}" != go ]] || goHarness
 
     # dry-run 도 트랩을 건다 — 끝까지 가지 못하고 죽은 것을 rc 0 으로 내보내지 않게 (dry-run 에서는 되돌릴 것 · 잠금 · 사본이 없어 그것만 한다)
     if [[ -z "${DRY_RUN}" ]]; then

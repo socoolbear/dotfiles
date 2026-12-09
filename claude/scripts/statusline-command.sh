@@ -7,6 +7,7 @@ input=$(cat)
 model="" used_pct="" vim_mode="" cost_usd="" duration_ms=""
 lines_added="" lines_removed="" total_in="" total_out=""
 cache_read="" input_tokens="" exceeds_200k="" agent_name=""
+current_dir="" project_dir=""
 
 # 단일 jq 호출로 모든 필드 추출
 eval "$(echo "${input}" | jq -r '
@@ -22,7 +23,9 @@ eval "$(echo "${input}" | jq -r '
   @sh "cache_read=\(.context_window.current_usage.cache_read_input_tokens // empty)",
   @sh "input_tokens=\(.context_window.current_usage.input_tokens // empty)",
   @sh "exceeds_200k=\(.exceeds_200k_tokens // empty)",
-  @sh "agent_name=\(.agent.name // empty)"
+  @sh "agent_name=\(.agent.name // empty)",
+  @sh "current_dir=\(.workspace.current_dir // .cwd // empty)",
+  @sh "project_dir=\(.workspace.project_dir // empty)"
 ')"
 
 # --- ANSI 색상 ---
@@ -222,9 +225,45 @@ if [[ "${fable_paused_until}" =~ ^[0-9]+$ ]] && (( fable_paused_until > $(date +
   parts+=("${YELLOW}Fable쉼~$(date -r "${fable_paused_until}" '+%H:%M')${RESET}")
 fi
 
-# 13. 세션 링크 (세션을 띄운 쪽이 STATUSLINE_LINK_URL 을 넣었을 때만, 예: taskspace task-intake 가 workflow.md §8 명령으로 띄운 태스크 세션)
+# 13. 세션 링크 — 세션을 띄운 쪽이 넣은 STATUSLINE_LINK_URL 이 먼저고, 없으면 세션 폴더에서 위로 올라가며 처음 만난
+# .statusline-link 파일의 첫 줄을 쓴다 (taskspace 가 태스크 폴더에 써 둔다). 환경 변수는 세션을 손으로 다시 열면 빠지므로
+# 파일이 있어야 다시 연 세션 · 그 세션이 띄운 하위 세션에도 링크가 남는다
 # 표시 문자열은 URL 의 마지막 경로 (…/browse/PROJ-123 → PROJ-123). OSC 8 하이퍼링크라 Cmd+클릭으로 연다
+find_link_file() {
+  local start_dir dir depth
+
+  for start_dir in "$@"; do
+    dir="${start_dir}"
+    depth=0
+
+    while [[ "${dir}" == /*/* && "${dir}" != "${HOME}" && "${depth}" -lt 8 ]]; do
+      if [[ -f "${dir}/.statusline-link" ]]; then
+        printf '%s' "${dir}/.statusline-link"
+        return 0
+      fi
+
+      dir="${dir%/*}"
+      depth=$((depth + 1))
+    done
+  done
+
+  return 0
+}
+
 link_url="${STATUSLINE_LINK_URL:-}"
+
+if [[ -z "${link_url}" ]]; then
+  link_file=$(find_link_file "${current_dir}" "${project_dir}")
+
+  if [[ -n "${link_file}" ]]; then
+    IFS= read -r link_url < "${link_file}" || true
+  fi
+
+  # 파일 값은 저장소에서 오므로 http(s) 주소 꼴만 받는다 (공백 · 제어 문자가 터미널로 나가지 않게)
+  if [[ ! "${link_url}" =~ ^https?://[[:graph:]]+$ ]]; then
+    link_url=""
+  fi
+fi
 
 if [[ -n "${link_url}" ]]; then
   link_label="${link_url%/}"

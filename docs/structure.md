@@ -16,8 +16,8 @@
 | `atuin/` | atuin 셸 기록 검색 설정 (기본값과 다른 것만) | `~/.config/atuin/config.toml` | ✅ |
 | `npm/` | 글로벌 NPM 패키지 매니페스트 (`make npm` 이 사용) | — | ❌ (repo 내부 참조) |
 | `git/` | Git 설정 (alias / delta / include) | `~/.gitconfig`, `~/.gitignore_global` | ✅ |
-| `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 1시간마다 키체인 비밀값 사본 정리) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
-| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`claude-usage-scan.py` — Claude 사용량 집계) | `~/.local/bin/` (일부) | ✅ (부분) |
+| `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 1시간마다 키체인 비밀값 사본 정리와 만료 임박 알림) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
+| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`claude-usage-scan.py` — Claude 사용량 집계), 스크립트 시험 (`tests/` — 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
 | `mcp/` | MCP 서버 설정 파일 (dbhub 읽기 전용 설정) | `~/.config/dbhub/` | ✅ |
 | `macos/` | macOS 시스템 기본값 스크립트 (`defaults.sh`, `make macos` 가 실행) | — | ❌ (스크립트 직접 실행) |
 | `docs/` | 저장소 문서 (목록은 `AGENTS.md` 상세 가이드 표) | — | ❌ (문서 전용) |
@@ -45,7 +45,7 @@
 | `scripts/sleepguard-toggle.sh` | `~/.local/bin/sleepguard` |
 | `scripts/fable-pause.sh` | `~/.local/bin/fable` (Fable 쉼 스위치 — `fable off [기간]` · `on` · `status`) |
 | `scripts/mcp-lazy.mjs` | `~/.local/bin/mcp-lazy` *(지연 시작 MCP 프록시 — `op://` 참조를 쓰는 아래 `mcp-secret-env` 가 거친다)* |
-| `scripts/mcp-secret-env.sh` | `~/.local/bin/mcp-secret-env` *(비밀 값을 1Password · 키체인에서 꺼내 환경 변수 하나로 넘기고 MCP 서버를 실행 — 시험 DB MCP 와 운영 조회용 PostgreSQL · MySQL MCP 가 쓴다. 1Password 에서 꺼낸 값은 키체인에 8시간 보관해 승인 창을 한 번만 띄우고, 지난 사본은 launchd 가 1시간마다 `--sweep` 으로 지운다)* |
+| `scripts/mcp-secret-env.sh` | `~/.local/bin/mcp-secret-env` *(비밀 값을 1Password · 키체인에서 꺼내 환경 변수 하나로 넘기고 MCP 서버를 실행 — 시험 DB MCP 와 운영 조회용 PostgreSQL · MySQL MCP 가 쓴다. 1Password 에서 꺼낸 값은 키체인에 7일 보관해 사본이 있는 동안 승인 창을 띄우지 않고 (동시에 꺼내도 `op` 호출은 `lockf` 잠금으로 한 줄로 세워 창이 겹치지 않음, 여러 줄 · 특수 문자 값은 보관하지 않음), 지난 사본은 launchd 가 1시간마다 `--sweep` 으로 지우며 미리 갱신 대상의 만료가 24시간 안이면 하루 한 번 알린다. `--run` 은 명령줄 스크립트용 (지연 시작 프록시 없이 바로 실행), `--warm` 은 미리 갱신 (`1p-warmup` 이 부름), `--status` 는 남은 보관 시간 — `docs/secrets.md`)* |
 | `mcp/dbhub-pg-readonly.toml` | `~/.config/dbhub/pg-readonly.toml` *(dbhub PostgreSQL MCP 의 읽기 전용 설정 — 접속 정보는 `~/.claude.json` 의 env 로 받는다)* |
 | `mcp/dbhub-mysql-readonly.toml` | `~/.config/dbhub/mysql-readonly.toml` *(dbhub MySQL MCP 의 읽기 전용 설정 — 운영 조회용 MySQL MCP 가 쓴다. 접속 정보는 `~/.claude.json` 의 env 로 받는다)* |
 

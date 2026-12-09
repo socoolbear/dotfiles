@@ -7,6 +7,8 @@
 - `server-filesystem` 은 넣지 않는다. Claude Code 는 MCP roots 를 지원해서
   **CLI 인자로 준 디렉토리를 세션 launch 디렉토리로 치환**해 버리므로 인자가 무의미하고,
   내장 도구와 범위가 겹친다. 특정 디렉토리를 열려면 `--add-dir` / `additionalDirectories`.
+- DB MCP 의 비밀 값은 `mcp-secret-env` 가 1Password 에서 꺼내 키체인에 7일 보관한다 (2026-12-09 사용자 결정 — 주 1회 `1p-warmup` 으로 미리 갱신, 남은 시간은 `mcp-secret-env --status`).
+  되돌리려면 `scripts/mcp-secret-env.sh` 의 `CACHE_SECONDS` 를 `28800` (8시간) 으로. 자세한 것은 [docs/secrets.md](../docs/secrets.md) 「1Password 인증 창 줄이기」.
 
 ## 모델 — 해석은 Fable · 실행은 Opus (2026-12-05 사용자 결정)
 - `settings.json` 의 `"model": "opus"` 는 그대로 둔다 — `claude -p` · SDK 세션 (봇 · 스크립트) 이 이 값을 쓴다

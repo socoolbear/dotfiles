@@ -39,3 +39,29 @@
   jq -r 'select(.decision=="deny" and .ts>="2026-11-20T23:00" and (.cwd // "" | test("/scratchpad/") | not)) | [.ts[0:16], .ruleId, .cwd, .command[0:80]] | @tsv' ~/.cc-safety-net/logs/*/*/*.jsonl
   ```
 - 끄기: `settings.json` 의 `"cc-safety-net@cc-marketplace"` 를 `false` 로 바꾼다 (새 세션부터). 완전히 빼려면 그 줄과 `extraKnownMarketplaces.cc-marketplace` 를 지우고 `claude plugin uninstall cc-safety-net@cc-marketplace` · `claude plugin marketplace remove cc-marketplace` (둘 다 `settings.json` 을 다시 쓰니 뒤에 diff 확인), `rm -rf ~/.cc-safety-net`
+
+## 알림
+- 세션 열댓 개가 턴마다 "작업 완료" · "확인 필요" 를 보내 알림이 쏟아지던 것을, 사용자가 무언가 해야 할 때만 보내게 바꿨다 (2026-12-09). 훅 넷 (`Stop` · `Notification` · `StopFailure` · `PreToolUse` 의 `AskUserQuestion|ExitPlanMode`) 이 `scripts/claude-notify.sh <stop|notification|stop-failure|ask>` 를 부르고, 스크립트가 훅 입력으로 알릴지 정해 터미널 알림 (OSC 777, Ghostty) 을 보낸다
+- 본문 꼴: `<세션 이름> · <내용>`. 세션 이름은 tmux 안이면 pane 제목에서 앞의 장식 글자 (`✳ ` 등) 를 뗀 것 (비면 창 이름), 밖이면 작업 폴더 이름. 내용은 120자에서 자른다
+- 놓치는 것이 더 큰 문제라 애매하거나 판단에 실패하면 보낸다 — jq 가 없거나 입력을 해석하지 못하면 옛 문구 ("작업 완료" · "확인 필요") 로 보낸다
+
+| 언제 | 알림 | 이유 코드 |
+|---|---|---|
+| 턴 끝 — 서브에이전트 · 팀원 | 안 보냄 | `agent` |
+| 턴 끝 — 마지막 답의 `**사용자 몫**:` 값이 `없음` 이 아님 (`[대기] …` 포함) | `사용자 몫: <첫 항목>` | `owed` · `owed-remind` |
+| 턴 끝 — 사용자 몫이 `없음` 인데 꼬리표 앞 마지막 두 줄에 `?` 로 끝나는 줄이나 부탁 말투 (`주세요` · `주십시오` · `부탁드`) 가 있음 | 맞은 줄 (둘 다 맞으면 뒤 줄) | `question` |
+| 턴 끝 — 꼬리표가 없고 마지막 두 줄에 `?` 나 요청 말투 (`주세요` · `할까요` · `승인` 등) | 그 줄 | `question` |
+| 턴 끝 — 그 밖 (할 일 없이 끝남) | 완료 알림 설정을 따름 (기본 안 보냄) | `done` · `done-main` · `done-always` |
+| 질문 창 (`AskUserQuestion`) · 계획 승인 (`ExitPlanMode`) — 서브에이전트 것도 | `질문: <첫 질문>` · `계획 승인 대기` | `ask` |
+| 권한 창 등 `Notification` | `확인 필요 — <message>` | `needs-input` |
+| `Notification` 중 정보성 (`idle_prompt` · `auth_success` · `elicitation_complete` · `elicitation_response` · `agent_completed` · `quota_auto_resume_fired`) | 안 보냄 — 이 목록 밖의 종류 (새로 생긴 것 포함) 는 전부 보낸다 | `info` |
+| 오류로 멈춤 (`StopFailure`) | `오류로 멈춤 — <사용 한도 · 결제 · 크레딧 · 로그인 필요 · 서버 오류 · 출력 길이 한도 · error 값>` | `failure` |
+
+- 되풀이 거르기 (`dup`): 같은 사용자 몫은 턴마다 되풀이되므로 새 값 (처음이거나 마지막으로 알린 것과 다름) 만 바로 보내고, 같은 값이거나 `[대기]` 로 시작하는 값은 마지막 사용자 몫 알림에서 60분 넘게 지났을 때만 다시 보낸다 (`owed-remind`). 같은 질문 본문은 10분 안이면, 질문 창 뒤 20초 안에 오는 권한 알림 (질문 창이면 약 6초 뒤 한 번 더 온다) 은 거른다
+- 설정 (환경 변수 — `settings.json` 의 `env` 에는 아직 넣지 않았다)
+  - `CLAUDE_NOTIFY_DONE` — 할 일 없이 끝난 턴: `never` (기본, 안 보냄) · `main` (메인 세션이 일을 다 끝냈을 때만 "작업 완료": 하위 세션이 아니고 (`CHILD_SESSION_MAIN` 이 빔), `**다음**:` 값이 `없음` 이고, 실행 중인 백그라운드 작업이 없을 때) · `always` (턴마다 "작업 완료" — 옛 동작)
+  - `CLAUDE_NOTIFY_REPEAT_MIN` — 같은 사용자 몫을 다시 알리는 간격 (분, 기본 60)
+  - `CLAUDE_NOTIFY_STATE_DIR` — 판정 기록 · 상태 폴더 (기본 `~/.local/state/claude-notify`)
+  - 시험용: `CLAUDE_NOTIFY_SINK=<파일>` (알림 대신 파일에 한 줄), `CLAUDE_NOTIFY_LABEL` (세션 이름 덮어쓰기), `CLAUDE_NOTIFY_NOW=<epoch 초>` (지금 시각 덮어쓰기)
+- 판정 기록: `~/.local/state/claude-notify/log` 에 판정마다 한 줄 (시각 · 세션 이름 · pane · event · `send`/`skip` · 이유 코드 · 본문, TAB 구분). 거른 것도 남으므로 놓친 알림은 여기서 찾는다 — 예: `awk -F '\t' '$5 == "skip"' ~/.local/state/claude-notify/log | tail`. 2000줄을 넘으면 뒤 1000줄만 남긴다. 세션별 중복 판정 상태는 임시 폴더 `${TMPDIR:-/tmp}/claude-notify-last/<session_id>` 에 둔다 (한 시간짜리 상태라 OS 가 치우게 두고 스크립트는 파일을 지우지 않는다. `CLAUDE_NOTIFY_STATE_DIR` 을 줬으면 그 아래 `last/`)
+- 시험: `bash claude/scripts/claude-notify.test.sh` (훅과 같은 macOS 기본 bash 로는 `NOTIFY_BASH=/bin/bash /bin/bash claude/scripts/claude-notify.test.sh`). 알림을 띄우지 않고 tmux 를 부르지 않는다

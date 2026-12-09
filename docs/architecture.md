@@ -114,7 +114,7 @@ dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 받습
 
 - `claude/settings.json` — Claude Code 글로벌 설정 (hooks, 권한, 환경변수)
 - 전역 규칙 (언어 · 일하는 방식 · 코딩 스타일) 은 workstyle 플러그인 (socoolbear/cc-marketplace 의 `plugins/workstyle/rules/`) 에 있다. 플러그인의 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사하고, Claude Code 가 그 폴더를 사용자 규칙으로 싣는다. dotfiles 는 전역 지시 파일 (`~/.claude/CLAUDE.md`) 을 두지 않는다
-- `claude/scripts/` — 설정이 부르는 장비 접착 스크립트 (`statusline-command.sh` — status line, `tmux-claude-state.sh` — tmux 창 목록의 작업 상태 표시, `hook-env-check.sh` — 세션 PATH 에 node 가 없으면 경고. node 로 도는 안전 훅이 없는 node 때문에 검사 없이 지나가지 않게 `zsh/zshenv` 의 mise shims · 이 경고 · 장비 점검 §7 로 지킨다 — `claude/Readme.md` 「파괴적 명령 가드」). 에이전트 · 스킬은 플러그인이 맡는다
+- `claude/scripts/` — 설정이 부르는 장비 접착 스크립트 (`statusline-command.sh` — status line, `tmux-claude-state.sh` — tmux 창 목록의 작업 상태 표시, `claude-notify.sh` — 사용자가 할 일이 있을 때만 보내는 터미널 알림 (판정 표는 `claude/Readme.md` 「알림」), `hook-env-check.sh` — 세션 PATH 에 node 가 없으면 경고. node 로 도는 안전 훅이 없는 node 때문에 검사 없이 지나가지 않게 `zsh/zshenv` 의 mise shims · 이 경고 · 장비 점검 §7 로 지킨다 — `claude/Readme.md` 「파괴적 명령 가드」). 에이전트 · 스킬은 플러그인이 맡는다
 - 플러그인 — `settings.json` 의 `enabledPlugins` 가 곧 설치 목록이다 (끄는 대신 키째 뺀다). `make sync` 가 `scripts/claude-plugins-sync.sh` 로 빠진 플러그인을 설치한다. 팀 기능은 `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` 로 켜서 어떤 방법으로 띄운 세션에서나 쓸 수 있다
 
 ## `make backup` 의 한계

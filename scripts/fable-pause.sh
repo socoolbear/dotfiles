@@ -4,8 +4,8 @@
 # make sync 가 ~/.local/bin/fable 로 링크한다.
 #
 # 스위치 파일 (첫 줄: 쉼이 끝나는 epoch 초, 둘째 줄: 켠 쪽 manual|auto) 을 읽는 쪽:
-#   - zsh/zshrc 의 claude 함수 (대화형 새 세션의 --model fable → opus)
-#   - cc-marketplace sessions spawn.sh (--model fable 자식 → opus) · taskspace task-intake (태스크 세션 → opus)
+#   - zsh/zshrc 의 claude 함수 (_claudeMainModel=fable 일 때 대화형 새 세션의 --model fable → opus)
+#   - cc-marketplace sessions spawn.sh (--model fable 자식 → opus) · taskspace task-intake (fable 을 준 태스크 세션 → opus)
 #   - cc-marketplace workstyle StopFailure 훅 (Fable 세션이 한도 오류로 멈추면 자동으로 켬)
 #   - claude/scripts/statusline-command.sh (쉼 표시)
 # 경로는 CLAUDE_FABLE_PAUSE_FILE 로 덮는다. 지난 시각 · 깨진 파일은 꺼짐으로 본다 (지우지 않아도 된다).

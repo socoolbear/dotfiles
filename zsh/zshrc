@@ -97,11 +97,13 @@ alias he='helm'
 alias sail='[ -f sail ] && bash sail || bash vendor/bin/sail'
 alias pn='pnpm'
 alias vf='vim $(fzf)'
-# 대화형으로 여는 Claude 세션만 Fable 로 띄운다 (해석은 Fable · 실행은 Opus, 2026-12-05 사용자 결정).
+# 대화형으로 여는 Claude 세션을 _claudeMainModel 로 띄운다 — 기본 opus (2026-12-09 사용자 결정, fable 에서 바꿔 한 주 시험).
+# Fable 메인은 claude --model fable (아래처럼 --model 이 있으면 손대지 않는다). _claudeMainModel=fable 이면 Fable 쉼 동안 opus.
 # settings.json 의 model (opus) 은 claude -p · SDK 세션이 쓰므로 그대로 두고, 아래 경우는 붙이지 않는다:
 # --model 이 이미 있음 · -p/--print 와 그 꼴 · 하위 명령 (claude --help 의 Commands, 2.1.337) · 버전 · 도움말 ·
 # 재개 (--resume/-c — 대화가 저장된 모델을 따른다) · 백그라운드 (--bg) · 입출력이 터미널이 아님.
 # tmux 의 zsh -c 처럼 .zshrc 를 읽지 않는 셸에서는 이 함수가 없다 — 그런 실행 명령에는 --model 을 직접 쓴다
+_claudeMainModel=opus
 _claudeSubcommands=(accept-program agents attach auth auto-mode config doctor gateway import install logs mcp
     plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade)
 _claudeWantsFable() {
@@ -140,13 +142,13 @@ claude() {
     fi
 
     if _claudeWantsFable "$@"; then
-        if pausedUntil=$(_claudeFablePausedUntil); then
+        if [[ "${_claudeMainModel:-opus}" == fable ]] && pausedUntil=$(_claudeFablePausedUntil); then
             print -u2 "Fable 쉼 ($(date -r "${pausedUntil}" '+%H:%M') 까지) — Opus 로 띄웁니다 · 끝내려면 fable on"
             command claude --model opus "$@"
             return
         fi
 
-        command claude --model fable "$@"
+        command claude --model "${_claudeMainModel:-opus}" "$@"
         return
     fi
 

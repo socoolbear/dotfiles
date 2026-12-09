@@ -164,19 +164,22 @@ claudeTeam() {
 }
 alias cc='claudeTeam'
 # tmux 탭 이름을 세션 이름과 같게 고정하고, 종료 후 자동 이름으로 되돌린다
+# 대상은 자기 pane 의 window — -t 가 없으면 그 tmux 세션의 현재 window (보고 있는 다른 window) 가 바뀐다
 cct() {
     local taskName="task-$(basename "${PWD}")"
+    local windowArgs=()
 
     if [[ -z "${TMUX}" ]]; then
         claudeTeam -n "${taskName}" --dangerously-skip-permissions "$@"
         return
     fi
 
-    command tmux rename-window "${taskName}"
+    [[ -n "${TMUX_PANE}" ]] && windowArgs=(-t "${TMUX_PANE}")
+    command tmux rename-window "${windowArgs[@]}" "${taskName}"
     claudeTeam -n "${taskName}" --dangerously-skip-permissions "$@"
     local exitCode=$?
 
-    command tmux set-window-option automatic-rename on
+    command tmux set-window-option "${windowArgs[@]}" automatic-rename on
     return ${exitCode}
 }
 

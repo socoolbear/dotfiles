@@ -15,7 +15,10 @@ set -euo pipefail
 # 터미널 없는 프로세스 (Claude 의 Bash 호출 등) 는 op 를 부를 때마다 1Password 승인 창이 새로 뜨기 때문이다 — 사본이 있는 동안은 뜨지 않고, 없으면 첫 호출 때 한 번 뜬다.
 # 키체인에는 만료 기능이 없어, 지난 사본은 --sweep (launchd 1시간마다) 이 지운다. 장비가 켜져 있으면 사본은 길어야 7일 1시간 남는다.
 # 되돌리려면 이 값을 28800 (8시간) 으로.
-# 보관 항목의 서비스 이름은 "mcp-secret-env <op:// 참조>". 여러 줄 · 특수 문자 값과 특수 문자 참조는 보관하지 않는다 (security -i 명령 줄이 깨진다).
+# 보관 항목의 서비스 이름은 "mcp-secret-env <op:// 참조>", 값은 base64 한 줄, 주석 (-j) 은 "<저장 시각> base64".
+# security -w 는 출력 가능한 ASCII 가 아닌 값을 16진수로 바꿔 내보내 원래 값을 돌려받지 못하기 때문이다.
+# 주석이 저장 시각뿐인 옛 형식 사본은 값을 그대로 쓰되, 16진수 글자만 · 짝수 길이면 바뀐 것인지 가릴 수 없어 쓰지 않는다.
+# 특수 문자 (" \ 줄바꿈 · ASCII 밖 글자) 가 든 참조는 보관하지 않는다 (서비스 이름으로 security -i 명령 줄에 들어간다).
 # 1Password 쪽 값을 바꾸거나 접근을 끊었으면 --warm 으로 다시 읽거나 security delete-generic-password -s "<그 이름>" 으로 지운다 — --warm 이 실패한 참조의 옛 사본은 원래 만료까지 쓰인다
 CACHE_SECONDS=604800
 CACHE_PREFIX="mcp-secret-env "
@@ -50,26 +53,61 @@ isValidEnvName() {
   )
 }
 
-# security -i 는 명령을 줄 단위로 읽는다 — 줄바꿈이 든 값은 뒷줄이 security 명령으로 읽히고,
+# 참조는 서비스 이름으로 security -i 명령 줄에 들어간다 — 따옴표 · 역슬래시 · 줄바꿈은 명령을 깨고,
 # ASCII 가 아닌 서비스 이름은 dump-keychain 이 16진수로 내보내 정리가 찾지 못한다
-isCacheable() {
+isCacheableRef() {
   local ref="${1}"
-  local value="${2}"
 
-  if ! isPrintableAscii "${value}" || ! isPrintableAscii "${ref}"; then
+  if ! isPrintableAscii "${ref}"; then
     return 1
   fi
 
   [[ "${ref}" != *[\"\\]* ]]
 }
 
+# 속성만 읽는다 (-w 를 주지 않음)
+cacheAttributes() {
+  security find-generic-password -s "${1}" 2>/dev/null
+}
+
+# 주석은 "<저장 시각>" (옛 형식) 이거나 "<저장 시각> base64"
 cacheSavedAt() {
-  local service="${1}"
   local attributes
 
-  attributes="$(security find-generic-password -s "${service}" 2>/dev/null)" || return 1
+  attributes="$(cacheAttributes "${1}")" || return 1
 
-  sed -n 's/.*"icmt"<blob>="\([0-9]*\)".*/\1/p' <<< "${attributes}"
+  sed -n 's/.*"icmt"<blob>="\([0-9]*\)\( base64\)\{0,1\}".*/\1/p' <<< "${attributes}"
+}
+
+isBase64Cache() {
+  local attributes
+
+  attributes="$(cacheAttributes "${1}")" || return 1
+
+  grep -q '"icmt"<blob>="[0-9]* base64"' <<< "${attributes}"
+}
+
+# security -w 가 바꿔 내보낸 16진수와 원래 값을 가릴 수 없는 꼴
+looksLikeHexDump() {
+  local text="${1}"
+
+  [[ "${text}" =~ ^[0-9A-Fa-f]+$ ]] && (( ${#text} % 2 == 0 ))
+}
+
+# 줄바꿈이 섞여 나오는 구현 (GNU base64 는 76자마다 끊음) 을 대비해 한 줄로 만든다
+encodeBase64() {
+  printf '%s' "${1}" | base64 | tr -d '\n'
+}
+
+# 풀기는 두 구현 공통 꼴 (-d). 글자 · 길이가 base64 가 아니면 풀지 않는다 (잘린 값은 오류 없이 엉뚱하게 풀릴 수 있다)
+decodeBase64() {
+  local encoded="${1}"
+
+  if [[ ! "${encoded}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || (( ${#encoded} % 4 != 0 )); then
+    return 1
+  fi
+
+  printf '%s' "${encoded}" | base64 -d 2>/dev/null
 }
 
 # 저장 시각이 숫자 1~12자리이고 지금보다 앞일 때만 나이를 낸다 — 미래 · 넘치는 숫자 · 깨진 주석은 실패
@@ -197,7 +235,26 @@ recordOpFailure() {
   printf '%s\n' "$(( count + 1 ))" > "${OP_FAILURES}"
 }
 
-# 신선도는 쓰기 직전에 본다 — 지난 사본은 지워지기 전이어도 쓰지 않는다
+# 새 형식은 base64 를 풀고, 옛 형식은 그대로 쓰되 security 가 16진수로 바꿨을 수 있는 꼴은 버린다 (1Password 에서 다시 읽어 새 형식으로 덮는다)
+readCachedValue() {
+  local service="${1}"
+  local stored
+
+  stored="$(security find-generic-password -s "${service}" -w 2>/dev/null)" || return 1
+
+  if isBase64Cache "${service}"; then
+    decodeBase64 "${stored}"
+    return
+  fi
+
+  if looksLikeHexDump "${stored}"; then
+    return 1
+  fi
+
+  printf '%s' "${stored}"
+}
+
+# 신선도는 쓰기 직전에 본다 — 지난 사본은 지워지기 전이어도 쓰지 않는다. 값을 읽는 것은 이 길뿐이다 (정리 · 상태는 속성만 본다)
 readFreshCache() {
   local service="${1}"
   local value
@@ -206,7 +263,7 @@ readFreshCache() {
     return 1
   fi
 
-  value="$(security find-generic-password -s "${service}" -w 2>/dev/null)" || return 1
+  value="$(readCachedValue "${service}")" || return 1
 
   if [[ -z "${value}" ]]; then
     return 1
@@ -215,16 +272,15 @@ readFreshCache() {
   secretValue="${value}"
 }
 
-# 값은 명령줄 인자가 아니라 security -i 의 표준 입력으로 넘긴다 (ps 에 보이지 않게).
+# 값은 명령줄 인자가 아니라 security -i 의 표준 입력으로 넘긴다 (ps 에 보이지 않게). base64 글자에는 " · \ 가 없어 따로 이스케이프하지 않는다.
 # add-generic-password -w 를 값 없이 쓰면 터미널이 붙은 프로세스 (Claude 세션이 띄운 MCP 서버) 에서 표준 입력이 아니라 터미널에 입력을 묻고 멈춘다
 saveCache() {
   local service="${1}"
   local value="${2}"
-  local escaped
+  local encoded
 
-  escaped="${value//\\/\\\\}"
-  escaped="${escaped//\"/\\\"}"
-  printf 'add-generic-password -U -s "%s" -a "%s" -j "%s" -w "%s"\n' "${service}" "${USER}" "$(date +%s)" "${escaped}" \
+  encoded="$(encodeBase64 "${value}")" || return 0
+  printf 'add-generic-password -U -s "%s" -a "%s" -j "%s base64" -w "%s"\n' "${service}" "${USER}" "$(date +%s)" "${encoded}" \
     | security -i >/dev/null 2>&1 || true
 }
 
@@ -235,8 +291,8 @@ storeCache() {
   local service="${CACHE_PREFIX}${ref}"
   local requestedAt
 
-  if ! isCacheable "${ref}" "${value}"; then
-    echo "${0##*/}: 이 참조의 값은 보관하지 않습니다 (여러 줄이거나 특수 문자) — ${ref}" >&2
+  if ! isCacheableRef "${ref}"; then
+    echo "${0##*/}: 이 참조는 보관하지 않습니다 (참조에 따옴표 · 역슬래시 · 줄바꿈 · ASCII 밖 글자) — ${ref}" >&2
     return 0
   fi
 
@@ -395,6 +451,7 @@ listWarmRefs() {
 
 # 1Password CLI 인증은 터미널 칸 단위다 — 터미널이 아니면 참조마다 인증 창이 떠서 아예 읽지 않는다.
 # 첫 참조가 실패하면 (인증 취소 · 잘못된 참조) 나머지마다 창을 다시 띄우지 않게 멈추고, 한 번 성공한 뒤의 실패는 건너뛰고 모아 알린다.
+# 보관하지 않는 참조 (특수 문자) 는 "보관 안 함" 으로 따로 표시하고 실패로 세지 않는다.
 # op 가 표준 입력 (터미널) 을 쓸 수 있게 목록은 3번으로 읽는다
 warmCaches() {
   local refs ref total startedAt
@@ -434,7 +491,7 @@ warmCaches() {
 
     opWorked=1
 
-    if ! isCacheable "${ref}" "${secretValue}"; then
+    if ! isCacheableRef "${ref}"; then
       echo "보관 안 함 ${ref}"
     elif isSavedSince "${CACHE_PREFIX}${ref}" "${startedAt}"; then
       echo "보관 갱신  ${ref}"

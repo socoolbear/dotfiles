@@ -137,7 +137,11 @@ runCommand() {
     find-generic-password)
       [[ -d "${dir}" ]] || notFound
 
-      if (( wantValue )); then
+      # 실제 security 처럼 출력 가능한 ASCII 가 아닌 값 (줄바꿈 포함) 은 16진수 (소문자) 로 바꿔 내보낸다
+      if (( wantValue )) && [[ "$(LC_ALL=C tr -d ' -~' < "${dir}/value" | wc -c | tr -d ' ')" != 0 ]]; then
+        od -An -tx1 < "${dir}/value" | tr -d ' \n'
+        echo
+      elif (( wantValue )); then
         cat "${dir}/value"
         echo
       else
@@ -311,22 +315,47 @@ writeRefsFile() {
   printf '%s\n' "$@" > "${ROOT}/config/mcp-secret-env/refs"
 }
 
+# 주석 (-j) 을 그대로 받는다 — 저장 시각만 주면 옛 형식 사본 (값을 그대로 보관) 이 된다
 putCache() {
   local ref="${1}"
   local value="${2}"
-  local savedAt="${3}"
+  local comment="${3}"
 
-  printf 'add-generic-password -U -s "%s" -a "tester" -j "%s" -w "%s"\n' "mcp-secret-env ${ref}" "${savedAt}" "${value}" \
+  printf 'add-generic-password -U -s "%s" -a "tester" -j "%s" -w "%s"\n' "mcp-secret-env ${ref}" "${comment}" "${value}" \
     | runFake security -i
 }
 
+# 실행기가 지금 쓰는 형식 (값은 base64, 주석은 "<저장 시각> base64")
+putCacheBase64() {
+  putCache "${1}" "$(printf '%s' "${2}" | base64 | tr -d '\n')" "${3} base64"
+}
+
+# 가짜 키체인에 실제로 든 값 그대로 (16진수로 바꾸지 않음)
+cachedRaw() {
+  local dir
+
+  dir="${FAKE}/keychain/$(printf '%s' "mcp-secret-env ${1}" | od -An -tx1 | tr -d ' \n')"
+
+  [[ -f "${dir}/value" ]] && cat "${dir}/value"
+}
+
+cachedComment() {
+  runFake security find-generic-password -s "mcp-secret-env ${1}" 2>/dev/null \
+    | sed -n 's/.*"icmt"<blob>="\([^"]*\)".*/\1/p'
+}
+
+# 새 형식이면 base64 를 풀어서
 cachedValue() {
-  runFake security find-generic-password -s "mcp-secret-env ${1}" -w 2>/dev/null
+  if [[ "$(cachedComment "${1}")" == *" base64" ]]; then
+    cachedRaw "${1}" | base64 -d
+    return
+  fi
+
+  cachedRaw "${1}"
 }
 
 cachedSavedAt() {
-  runFake security find-generic-password -s "mcp-secret-env ${1}" 2>/dev/null \
-    | sed -n 's/.*"icmt"<blob>="\([0-9]*\)".*/\1/p'
+  cachedComment "${1}" | sed -n 's/^\([0-9]*\).*/\1/p'
 }
 
 hasCache() {
@@ -335,6 +364,10 @@ hasCache() {
 
 lacksCache() {
   ! hasCache "${1}"
+}
+
+looksHex() {
+  [[ "${1}" =~ ^[0-9a-f]+$ ]] && (( ${#1} % 2 == 0 ))
 }
 
 keychainEmpty() {
@@ -695,9 +728,9 @@ assertTrue "빈 값: 이유를 알림" fileContains "${OUT}/empty.err" "의 값�
 assertTrue "끝난 뒤 잠금이 풀려 있음" lockReleased
 
 #--------------------------------------------------------------------------
-# 5b. 여러 줄 · 한글 값, 따옴표가 든 참조는 보관하지 않고 값만 온전히 넘김
+# 5b. 따옴표 · 역슬래시가 든 참조는 보관하지 않고 값만 온전히 넘김
 #--------------------------------------------------------------------------
-echo "5b. 보관하지 않는 값 · 참조"
+echo "5b. 보관하지 않는 참조"
 resetWorld
 checkUncached() {
   local label="${1}"
@@ -711,18 +744,86 @@ checkUncached() {
   assertEq "${label}: 값을 온전히 넘김" "$(fakeValue "${ref}")" "$(cat "${OUT}/${name}" 2>/dev/null)"
   assertEq "${label}: security 에 add 명령이 가지 않음" "${addsBefore}" "$(lineCount "${LOGS}/security-stdin.log")"
   assertTrue "${label}: 보관하지 않음" lacksCache "${ref}"
-  assertTrue "${label}: 이유를 알림" fileContains "${OUT}/${name}.err" "이 참조의 값은 보관하지 않습니다 (여러 줄이거나 특수 문자)"
+  assertTrue "${label}: 이유를 알림" fileContains "${OUT}/${name}.err" "이 참조는 보관하지 않습니다"
   assertNoSecret "${label}: 오류 출력에 값 없음" "${OUT}/${name}.err"
 }
-checkUncached "여러 줄 값" "op://Vault/multiline/password" multiline
-checkUncached "한글 값" "op://Vault/hangul/password" hangul
-extraEnv=(LANG=ko_KR.UTF-8 LC_ALL=ko_KR.UTF-8)
-checkUncached "한글 값 (UTF-8 로캘)" "op://Vault/hangul/utf8" hangul-utf8
-extraEnv=()
 checkUncached "따옴표가 든 참조" 'op://Vault/quo"te/password' quote
+checkUncached "역슬래시가 든 참조" 'op://Vault/back\slash/password' backslash
 callsBefore="$(opCalls)"
-runScript V "op://Vault/multiline/password" -- /bin/sh -c 'exit 0' 2>/dev/null
-assertEq "보관하지 않은 값은 다음에 op 를 다시 부름" $(( callsBefore + 1 )) "$(opCalls)"
+runScript V 'op://Vault/quo"te/password' -- /bin/sh -c 'exit 0' 2>/dev/null
+assertEq "보관하지 않은 참조는 다음에 op 를 다시 부름" $(( callsBefore + 1 )) "$(opCalls)"
+
+#--------------------------------------------------------------------------
+# 5e. 값은 base64 로 보관 — 한글 · 여러 줄 · 따옴표와 역슬래시 값도 사본에서 원래 값 그대로
+#--------------------------------------------------------------------------
+echo "5e. base64 보관"
+resetWorld
+checkRoundTrip() {
+  local label="${1}"
+  local ref="${2}"
+  local name="${3}"
+  local callsBefore
+
+  callsBefore="$(opCalls)"
+  fakeValue "${ref}" > "${OUT}/${name}.expected"
+  runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/${name}-1" 2> "${OUT}/${name}.err"
+  runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/${name}-2" 2>> "${OUT}/${name}.err"
+  assertTrue "${label}: 처음 값이 바이트까지 같음" cmp -s "${OUT}/${name}.expected" "${OUT}/${name}-1"
+  assertTrue "${label}: 사본에서 읽은 값이 바이트까지 같음" cmp -s "${OUT}/${name}.expected" "${OUT}/${name}-2"
+  assertEq "${label}: op 는 한 번" $(( callsBefore + 1 )) "$(opCalls)"
+  assertTrue "${label}: 주석에 형식 표시" grep -qE '^[0-9]+ base64$' <<< "$(cachedComment "${ref}")"
+  assertEq "${label}: 키체인에는 base64 한 줄만 (원래 값이 실리지 않음)" "$(fakeValue "${ref}" | base64 | tr -d '\n')" "$(cachedRaw "${ref}")"
+  assertTrue "${label}: 오류 출력 없음" test ! -s "${OUT}/${name}.err"
+}
+checkRoundTrip "한글 값" "op://Vault/hangul/password" hangul
+checkRoundTrip "여러 줄 값" "op://Vault/multiline/password" multiline
+checkRoundTrip "따옴표 · 역슬래시 값" "op://Vault/special/b64" special-b64
+extraEnv=(LANG=ko_KR.UTF-8 LC_ALL=ko_KR.UTF-8)
+checkRoundTrip "한글 값 (UTF-8 로캘)" "op://Vault/hangul/utf8" hangul-utf8
+extraEnv=()
+
+now="$(date +%s)"
+ref="op://Vault/fresh64/password"
+putCacheBase64 "${ref}" "S3CRET-새형식" $(( now - 100 ))
+callsBefore="$(opCalls)"
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/fresh64"
+assertEq "새 형식 사본: op 없이 풀어서 씀" "${callsBefore}" "$(opCalls)"
+assertEq "새 형식 사본: 원래 값" "S3CRET-새형식" "$(cat "${OUT}/fresh64")"
+
+ref="op://Vault/legacy/plain"
+putCache "${ref}" "S3CRET-legacy" $(( now - 100 ))
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/legacy-plain"
+assertEq "옛 형식 평범한 값: op 없이 그대로 씀" "${callsBefore}" "$(opCalls)"
+assertEq "옛 형식 평범한 값: 원래 값" "S3CRET-legacy" "$(cat "${OUT}/legacy-plain")"
+
+ref="op://Vault/legacy/oddhex"
+putCache "${ref}" "abcde" $(( now - 100 ))
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/legacy-oddhex"
+assertEq "옛 형식 홀수 길이 16진수 꼴: op 없이 그대로 씀" "${callsBefore}" "$(opCalls)"
+assertEq "옛 형식 홀수 길이 16진수 꼴: 원래 값" "abcde" "$(cat "${OUT}/legacy-oddhex")"
+
+# 예전 실행기가 한글 값을 그대로 넣은 사본 — security -w 가 16진수로 바꿔 내보낸다
+ref="op://Vault/legacy/hangul"
+putCache "${ref}" "S3CRET-옛한글" $(( now - 100 ))
+assertTrue "(대조) 가짜 security 가 옛 한글 값을 16진수로 내보냄" looksHex "$(runFake security find-generic-password -s "mcp-secret-env ${ref}" -w)"
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/legacy-hex"
+assertEq "옛 형식 16진수 꼴: 쓰지 않고 op 를 부름" $(( callsBefore + 1 )) "$(opCalls)"
+assertEq "옛 형식 16진수 꼴: 1Password 값을 넘김" "$(fakeValue "${ref}")" "$(cat "${OUT}/legacy-hex")"
+assertTrue "옛 형식 16진수 꼴: 새 형식으로 덮어씀" grep -qE '^[0-9]+ base64$' <<< "$(cachedComment "${ref}")"
+assertEq "옛 형식 16진수 꼴: 덮어쓴 값" "$(fakeValue "${ref}")" "$(cachedValue "${ref}")"
+
+ref="op://Vault/broken64/password"
+putCache "${ref}" '!!!broken' "$(( now - 100 )) base64"
+callsBefore="$(opCalls)"
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/broken64"
+assertEq "base64 표시인데 값이 깨짐: op 를 부름" $(( callsBefore + 1 )) "$(opCalls)"
+assertEq "base64 표시인데 값이 깨짐: 1Password 값을 넘김" "$(fakeValue "${ref}")" "$(cat "${OUT}/broken64")"
+
+ref="op://Vault/truncated64/password"
+putCache "${ref}" "YWJ" "$(( now - 100 )) base64"
+runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/truncated64"
+assertEq "base64 표시인데 길이가 잘림: op 를 부름" $(( callsBefore + 2 )) "$(opCalls)"
+assertEq "base64 표시인데 길이가 잘림: 1Password 값을 넘김" "$(fakeValue "${ref}")" "$(cat "${OUT}/truncated64")"
 
 #--------------------------------------------------------------------------
 # 5c. 키체인 저장이 실패하면 알리고 값은 그대로 넘김
@@ -779,6 +880,8 @@ passwordRef="op://Vault/mysql/password"
 cliRef="op://Vault/cli/token"
 runRef="op://Vault/api/token"
 multiRef="op://Vault/multiline/key"
+hangulRef="op://Vault/hangul/key"
+quoteRef='op://Vault/quo"te/key'
 cat > "${ROOT}/claude.json" <<EOF
 {
   "mcpServers": {
@@ -800,13 +903,13 @@ cat > "${ROOT}/claude.json" <<EOF
   }
 }
 EOF
-writeRefsFile "# 명령줄 DB 스크립트가 쓰는 참조" "" "  ${cliRef}" "${pgRef}" "S3CRET-typo" "${multiRef}"
+writeRefsFile "# 명령줄 DB 스크립트가 쓰는 참조" "" "  ${cliRef}" "${pgRef}" "S3CRET-typo" "${multiRef}" "${hangulRef}" "${quoteRef}"
 putCache "${pgRef}" "S3CRET-old" $(( now - 100 ))
 echo "${userRef}" > "${FAKE}/op-fail-refs"
 rc=0
 runScriptTty --warm > "${OUT}/warm.out" || rc=$?
 assertEq "성공 뒤 하나 실패하면 1 로 끝남" 1 "${rc}"
-assertEq "op 호출은 중복 없이 여섯" 6 "$(opCalls)"
+assertEq "op 호출은 중복 없이 여덟" 8 "$(opCalls)"
 assertEq "신선한 사본도 다시 읽음" "$(fakeValue "${pgRef}")" "$(cachedValue "${pgRef}")"
 assertTrue "두 겹 등록의 안쪽 참조 보관 (실패 뒤에도 계속)" test "$(cachedValue "${passwordRef}")" = "$(fakeValue "${passwordRef}")"
 assertTrue "--run 이 섞인 등록의 참조 보관" test "$(cachedValue "${runRef}")" = "$(fakeValue "${runRef}")"
@@ -816,9 +919,12 @@ assertTrue "mcp-secret-env 가 아닌 등록의 참조는 읽지 않음" fileLac
 assertTrue "실패한 참조를 모아 알림" fileContains "${OUT}/warm.out" "보관하지 못한 참조"
 assertTrue "실패 줄에 참조 이름" fileContains "${OUT}/warm.out" "실패       ${userRef}"
 assertTrue "보관 갱신 줄" fileContains "${OUT}/warm.out" "보관 갱신  ${pgRef}"
-assertTrue "여러 줄 값은 보관 안 함으로 표시" fileContains "${OUT}/warm.out" "보관 안 함 ${multiRef}"
-assertTrue "보관 안 함은 실패 목록에 없음" fileLacks "${OUT}/warm.out" "  ${multiRef}"
-assertTrue "여러 줄 값은 보관하지 않음" lacksCache "${multiRef}"
+assertTrue "여러 줄 값도 보관 갱신" fileContains "${OUT}/warm.out" "보관 갱신  ${multiRef}"
+assertTrue "ASCII 밖 값도 보관 갱신" fileContains "${OUT}/warm.out" "보관 갱신  ${hangulRef}"
+assertEq "ASCII 밖 값: 사본이 원래 값" "$(fakeValue "${hangulRef}")" "$(cachedValue "${hangulRef}")"
+assertTrue "특수 문자 참조는 보관 안 함으로 표시" fileContains "${OUT}/warm.out" "보관 안 함 ${quoteRef}"
+assertTrue "보관 안 함은 실패 목록에 없음" fileLacks "${OUT}/warm.out" "  ${quoteRef}"
+assertTrue "특수 문자 참조는 보관하지 않음" lacksCache "${quoteRef}"
 assertTrue "op:// 가 아닌 refs 줄은 줄 번호만 알림" fileContains "${OUT}/warm.out" "5번째 줄이 op:// 로 시작하지 않아"
 assertTrue "끝난 뒤 잠금이 풀려 있음" lockReleased
 
@@ -894,14 +1000,20 @@ resetWorld
 rm -f "${LOGS}/osascript.log"
 now="$(date +%s)"
 writeRefsFile "op://Vault/soon/password" "op://Vault/later/password"
-putCache "op://Vault/soon/password" "S3CRET-soon" $(( now - WEEK + 3600 ))
+putCacheBase64 "op://Vault/soon/password" "S3CRET-soon" $(( now - WEEK + 3600 ))
 putCache "op://Vault/later/password" "S3CRET-later" $(( now - 100 ))
 putCache "op://Vault/gone/password" "S3CRET-gone" $(( now - WEEK - 10 ))
+putCacheBase64 "op://Vault/gone64/password" "S3CRET-gone64" $(( now - WEEK - 10 ))
+putCache "op://Vault/hexlike/password" "c3b3" $(( now - 100 ))
+securityValueReadsBefore="$(grep -c -- ' -w$' "${LOGS}/security-argv.log" || true)"
 rc=0
 runScript --sweep > "${OUT}/sweep.out" 2>&1 || rc=$?
 assertEq "sweep 성공" 0 "${rc}"
 assertTrue "지난 사본은 지움" lacksCache "op://Vault/gone/password"
-assertTrue "남은 사본은 둠" hasCache "op://Vault/soon/password"
+assertTrue "지난 새 형식 사본도 지움" lacksCache "op://Vault/gone64/password"
+assertTrue "남은 사본은 둠 (새 형식)" hasCache "op://Vault/soon/password"
+assertTrue "16진수 꼴 옛 사본도 만료 전이면 둠 (값을 읽지 않음)" hasCache "op://Vault/hexlike/password"
+assertEq "sweep 은 값을 읽지 않음 (-w 없음)" "${securityValueReadsBefore}" "$(grep -c -- ' -w$' "${LOGS}/security-argv.log" || true)"
 assertEq "만료가 24시간 안이면 한 번 알림" 1 "$(lineCount "${LOGS}/osascript.log")"
 runScript --sweep >> "${OUT}/sweep.out" 2>&1
 assertEq "같은 날 다시 sweep 해도 또 알리지 않음" 1 "$(lineCount "${LOGS}/osascript.log")"

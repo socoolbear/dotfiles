@@ -198,8 +198,7 @@
     "socoolbear-cc-marketplace": {
       "source": {
         "source": "git",
-        "url": "https://github.com/socoolbear/cc-marketplace.git",
-        "ref": "harness-reset"
+        "url": "https://github.com/socoolbear/cc-marketplace.git"
       },
       "autoUpdate": true
     },

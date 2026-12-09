@@ -2,6 +2,8 @@
 #
 # harness-reset.sh 격리 시험 틀 — 이 장비의 실제 설정을 건드리지 않고 apply · rollback 을 처음부터 끝까지 돌려 본다.
 # harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go).
+# 모든 묶음이 병합 흉내 (bare 원격의 master · main ← 시험할 판) 위에서 --ref 없이 돈다 — settings 에 개인 마켓플레이스 ref 가 없어
+# 병합 전 경로 (--ref harness-reset) 는 Claude Code 가 등록을 거부한다. M1 만 그 경로로 적용했던 장비 (ref 흉내) 에서 시작한다
 #
 # 사용:
 #   harness-reset-test.sh [--root <폴더>] [--keep] [--suite N|O|M|G|all] [--only <시나리오>]
@@ -9,7 +11,8 @@
 #     --keep   끝나도 시험 루트를 남긴다 (기본: 정상으로 끝나면 지움, 틀이 중간에 멈추면 남김)
 #     --suite  N · O · M · G · all (기본 all). 앞 묶음이 깨져도 뒤 묶음을 돌린다
 #     --only   시나리오 하나 (예: O1). 앞 시나리오의 상태가 필요하면 그것부터 돈다
-#   환경 변수: CC_MARKETPLACE_SRC — cc-marketplace 체크아웃 (기본: 이 저장소 옆 ../cc-marketplace)
+#   환경 변수: CC_MARKETPLACE_SRC — cc-marketplace 체크아웃 (기본: 이 저장소 옆 ../cc-marketplace). 그 체크아웃의 HEAD 를 시험한다
+#   옛 기본 브랜치는 각 저장소의 origin/master · origin/main — 이미 HEAD 를 품었으면 (병합 뒤) 걷어내기 전 태그
 #
 # 전체는 수십 분 걸린다 (외부 마켓플레이스에서 옛 플러그인을 받는다) — 터미널이나 백그라운드로 돌린다.
 # 끝에 결과 표 · calls.log 요약 · 실제 장비 지문 비교 · M6 관찰 기록을 낸다. 하나라도 어긋나면 rc 1.
@@ -586,8 +589,10 @@ find . \( -path ./.dotfiles/.git -o -path ./code/workspace/.git -o -path ./.clau
         fi
     done
 
-echo "## 설치 기록 (시각 제외)"
-jq -S '.plugins | map_values(map(del(.installedAt, .lastUpdated)))' "${claudeDir}/plugins/installed_plugins.json" 2>/dev/null
+# 설치 커밋 (gitCommitSha) 도 뺀다 — 판이 같으면 apply 는 다시 깔지 않아, 같은 내용이 옛 커밋 · 새 커밋 어느 쪽으로든 남는다.
+# 남길 플러그인이 지금 판인지는 apply 의 8단계 확인 (rc) 이 본다
+echo "## 설치 기록 (시각 · 설치 커밋 제외)"
+jq -S '.plugins | map_values(map(del(.installedAt, .lastUpdated, .gitCommitSha)))' "${claudeDir}/plugins/installed_plugins.json" 2>/dev/null
 echo "## 마켓플레이스 (시각 제외)"
 jq -S 'map_values(del(.lastUpdated))' "${claudeDir}/plugins/known_marketplaces.json" 2>/dev/null
 echo "## MCP"
@@ -979,23 +984,40 @@ checkRemoved() {
 # 시험 세계 만들기 — bare 원격 · 빈 홈 (밑바탕 base)
 #--------------------------------------------------------------------------
 
+# 인자: 저장소, 원격 기본 브랜치 ref — 시험 세계의 옛 기본 브랜치 커밋. 원격 기본 브랜치가 이미 지금 HEAD 를 품었으면 (병합 뒤)
+# 걷어내기 전 태그의 커밋 (병합 전 옛 기본 브랜치의 끝과 같다)
+oldDefaultCommit() {
+    local repo=$1
+    local ref=$2
+
+    if readGit -C "${repo}" merge-base --is-ancestor HEAD "${ref}"; then
+        readGit -C "${repo}" rev-parse "refs/tags/${TAG}^{commit}"
+        return 0
+    fi
+
+    readGit -C "${repo}" rev-parse "${ref}"
+}
+
 buildRemotes() {
     local remotes="${W}/remotes"
     local ccSrc="${CC_MARKETPLACE_SRC:-$(dirname "${REPO}")/cc-marketplace}"
-    local have
+    local have oldMaster oldMain
 
     [[ -d "${ccSrc}" ]] || die "cc-marketplace 체크아웃이 없습니다: ${ccSrc} (CC_MARKETPLACE_SRC 로 지정)"
+    oldMaster=$(oldDefaultCommit "${REPO}" refs/remotes/origin/master) || die "dotfiles 의 옛 master 커밋을 찾지 못했다"
+    oldMain=$(oldDefaultCommit "${ccSrc}" refs/remotes/origin/main) || die "cc-marketplace 의 옛 main 커밋을 찾지 못했다"
 
+    # 시험할 판은 bare 원격의 harness-reset 브랜치로 둔다 (병합 전 흉내 · 병합 흉내의 출발점 — 실제 브랜치 이름과 무관)
     sbGit init -q --bare "${remotes}/dotfiles.git"
     sbGit -C "${remotes}/dotfiles.git" fetch -q --no-tags "${REPO}" \
-        "+HEAD:refs/heads/harness-reset" "+refs/remotes/origin/master:refs/heads/master" "+refs/tags/${TAG}:refs/tags/${TAG}"
+        "+HEAD:refs/heads/harness-reset" "+${oldMaster}:refs/heads/master" "+refs/tags/${TAG}:refs/tags/${TAG}"
     sbGit -C "${remotes}/dotfiles.git" symbolic-ref HEAD refs/heads/master
     have=$(sbGit -C "${remotes}/dotfiles.git" rev-parse refs/heads/harness-reset)
     [[ "${have}" == "${HEAD_SHA}" ]] || die "bare dotfiles 의 harness-reset (${have}) 이 시험할 HEAD (${HEAD_SHA}) 가 아니다"
 
     sbGit init -q --bare "${remotes}/cc-marketplace.git"
     sbGit -C "${remotes}/cc-marketplace.git" fetch -q --no-tags "${ccSrc}" \
-        "+refs/heads/harness-reset:refs/heads/harness-reset" "+refs/remotes/origin/main:refs/heads/main" "+refs/tags/${TAG}:refs/tags/${TAG}"
+        "+HEAD:refs/heads/harness-reset" "+${oldMain}:refs/heads/main" "+refs/tags/${TAG}:refs/tags/${TAG}"
     sbGit -C "${remotes}/cc-marketplace.git" symbolic-ref HEAD refs/heads/main
 
     fact "bare 원격: dotfiles harness-reset=$(shortRef dotfiles harness-reset) master=$(shortRef dotfiles master) · cc-marketplace harness-reset=$(shortRef cc-marketplace harness-reset) main=$(shortRef cc-marketplace main) (출처 ${ccSrc})"
@@ -1276,6 +1298,7 @@ probeScopeUninstall() {
 writeMerge() {
     cat >"${LIB}/merge.sh" <<'EOF'
 # 병합 흉내 — 두 bare 원격의 기본 브랜치를 harness-reset 내용으로 올리고, dotfiles settings 에서 마켓플레이스 ref 를 뺀다
+# (병합할 판의 settings 에 ref 가 이미 없으면 빼는 커밋을 만들지 않는다 — 실제 병합은 fast-forward)
 set -euo pipefail
 remotes="$(dirname "${HOME}")/remotes"
 scratch="${TMPDIR}/merge-dotfiles"
@@ -1286,11 +1309,52 @@ cd "${scratch}"
 git checkout -q -B master origin/harness-reset
 jq --indent 2 'del(.extraKnownMarketplaces["socoolbear-cc-marketplace"].source.ref)' claude/settings.json >"${TMPDIR}/settings.merged"
 cat "${TMPDIR}/settings.merged" >claude/settings.json
-git -c user.name=harness-test -c user.email=harness-test@example.invalid -c commit.gpgsign=false commit -qam "병합 흉내: 개인 마켓플레이스 ref 빼기"
+if ! git diff --quiet; then
+    git -c user.name=harness-test -c user.email=harness-test@example.invalid -c commit.gpgsign=false commit -qam "병합 흉내: 개인 마켓플레이스 ref 빼기"
+fi
 git push -q -f origin master
 git -C "${remotes}/cc-marketplace.git" update-ref refs/heads/main refs/heads/harness-reset
 echo "dotfiles master $(git -C "${remotes}/dotfiles.git" rev-parse --short master) · cc-marketplace main $(git -C "${remotes}/cc-marketplace.git" rev-parse --short main)"
 EOF
+}
+
+writeRefApplied() {
+    cat >"${LIB}/ref-applied.sh" <<'EOF2'
+# 병합 전에 --ref harness-reset 로 적용한 장비 흉내 — settings 에 ref 를 잠시 적고 개인 마켓플레이스를 harness-reset 으로 다시 등록 ·
+# 남길 개인 플러그인을 다시 깐 뒤 settings 를 되돌린다 (Claude Code 는 선언과 출처가 다른 등록을 거부한다)
+set -euo pipefail
+url=$1
+personal=$2
+mp=socoolbear-cc-marketplace
+settings="${HOME}/.dotfiles/claude/settings.json"
+
+jq --indent 2 --arg mp "${mp}" '.extraKnownMarketplaces[$mp].source.ref = "harness-reset"' "${settings}" >"${TMPDIR}/settings.ref"
+cat "${TMPDIR}/settings.ref" >"${settings}"
+claude plugin marketplace remove "${mp}"
+claude plugin marketplace add "${url}#harness-reset" --scope user
+for name in ${personal}; do
+    claude plugin install "${name}@${mp}" --scope user
+done
+git -C "${HOME}/.dotfiles" checkout -- claude/settings.json
+git -C "${HOME}/.dotfiles" status --porcelain
+jq -r --arg mp "${mp}" '.[$mp].source.ref // "(없음)"' "${CLAUDE_CONFIG_DIR}/plugins/known_marketplaces.json"
+EOF2
+}
+
+# 인자: 바탕 스냅샷, 만들 스냅샷 — 이 장비처럼 개인 마켓플레이스가 harness-reset ref 로 등록된 채 settings 에는 ref 가 없는 상태
+makeRefApplied() {
+    local prev=${SC}
+
+    SC="ref흉내"
+    restoreSnap "$1"
+    HR_EXTRA=(GIT_CONFIG_GLOBAL=/dev/null)
+    runLib ref-applied "${MARKETPLACE_URL}" "${PERSONAL_KEEP}" || die "ref 흉내 실패 — ${LOGS}/ref흉내-ref-applied.log"
+    HR_EXTRA=()
+    marketplaceRefIs harness-reset || die "ref 흉내 뒤 개인 마켓플레이스 ref 가 harness-reset 이 아니다: ${CHECK_DETAIL}"
+    dotfilesClean || die "ref 흉내 뒤 dotfiles 가 깨끗하지 않다: ${CHECK_DETAIL}"
+    flushCalls
+    saveSnap "$2"
+    SC=${prev}
 }
 
 # 인자: 바탕 스냅샷, 만들 스냅샷
@@ -1536,11 +1600,12 @@ EOF
 scenarioN0() {
     local fp="${LOGS}/N0"
 
-    restoreSnap base
-    fetchScript harness-reset
+    ensureSnap base-merged
+    restoreSnap base-merged
+    fetchScript master
     stateFp "${fp}.before"
     HR_EXTRA=("PATH=${BIN_NONODE}:${SYS_PATH}")
-    runApply apply harness-reset
+    runApply apply ""
     HR_EXTRA=()
     checkRc "사전 점검이 막음 (node 가 어디에도 없음)" 1
     stateFp "${fp}.after"
@@ -1592,18 +1657,19 @@ noteKnownDefects() {
 scenarioN1() {
     local fp="${LOGS}/N1"
 
-    restoreSnap base
+    ensureSnap base-merged
+    restoreSnap base-merged
     addNodeShim
-    fetchScript harness-reset
+    fetchScript master
     stateFp "${fp}.before"
-    runApply dry-run harness-reset --dry-run
+    runApply dry-run "" --dry-run
     checkRc "dry-run" 0
     stateFp "${fp}.after-dry"
     checkSameFp "dry-run 이 지문을 안 바꿈" "${fp}.before" "${fp}.after-dry"
-    runApply apply harness-reset
+    runApply apply ""
     checkRc "apply" 0
     noteKnownDefects
-    checkCommon harness-reset
+    checkCommon ""
     checkPolicyFile
     check "예상 밖 내려받기 없음" noUnexpectedDownload
     stateFp "${LOGS}/n1-after.fp"
@@ -1613,13 +1679,13 @@ scenarioN1() {
 scenarioN2() {
     ensureSnap n1-after
     restoreSnap n1-after
-    fetchScript harness-reset
-    runApply apply harness-reset
+    fetchScript master
+    runApply apply ""
     checkRc "다시 apply" 0
     noteKnownDefects
     stateFp "${LOGS}/n2-after.fp"
     checkSameFp "멱등 (N1 뒤 지문과 같음)" "${LOGS}/n1-after.fp" "${LOGS}/n2-after.fp"
-    checkCommon harness-reset
+    checkCommon ""
     check "정책 파일에 브랜치 삭제 규칙 끄기가 다 있어 경고 없음" bash -c '! grep -qF "브랜치 삭제 규칙 끄기가 없다" "$1"' bash "${LAST_LOG}"
     saveSnap n2-after
 }
@@ -1629,17 +1695,18 @@ scenarioN3() {
     local policy="${W}/home/.cc-safety-net/policy.json"
     local oldPolicy='{"version": 1, "secret_protection": {"enabled": false}, "destructive_command_protection": {"overrides": {"git.push-delete": "off"}}}'
 
-    restoreSnap base
+    ensureSnap base-merged
+    restoreSnap base-merged
     addNodeShim
     mkdir -p "${W}/home/.claude"
     printf '{\n  "permissions": {\n    "defaultMode": "auto"\n  }\n}\n' >"${W}/home/.claude/settings.json"
     [[ -d "${W}/home/.cc-safety-net" ]] || mkdir -m 700 "${W}/home/.cc-safety-net"
     printf '%s\n' "${oldPolicy}" >"${policy}"
-    fetchScript harness-reset
-    runApply apply harness-reset
+    fetchScript master
+    runApply apply ""
     checkRc "apply (실파일 settings · 로컬 브랜치 강제 삭제 규칙 끄기 없는 정책 파일이 먼저 있음)" 0
     noteKnownDefects
-    checkCommon harness-reset
+    checkCommon ""
     check "archive 에 먼저 있던 settings.json" archiveHasMember "${settings#/}"
     check "먼저 있던 정책 파일 그대로" bash -c '[[ "$(cat "$1")" == "$2" ]]' bash "${policy}" "${oldPolicy}"
     check "정책 파일에 브랜치 삭제 규칙 끄기가 없다는 경고" grep -qF "브랜치 삭제 규칙 끄기가 없다" "${LAST_LOG}"
@@ -1657,13 +1724,13 @@ archiveHasMember() {
 scenarioN4() {
     ensureSnap n2-after
     restoreSnap n2-after
-    fetchScript harness-reset
+    fetchScript master
     runRollback rollback
     checkRc "rollback (새 장비 archive)" 0
     noteIfLogged '다시 등록하지 못했다|설치.*실패' "rollback 경고"
-    runApply apply harness-reset
+    runApply apply ""
     checkRc "다시 apply" 0
-    checkCommon harness-reset
+    checkCommon ""
 }
 
 #--------------------------------------------------------------------------
@@ -1716,18 +1783,19 @@ scenarioO1() {
     local fp="${LOGS}/O1"
 
     ensureOld
-    restoreSnap old
+    ensureSnap old-merged
+    restoreSnap old-merged
     workspaceFilesHash >"${fp}.ws-before"
-    fetchScript harness-reset
+    fetchScript master
     stateFp "${fp}.before"
-    runApply dry-run harness-reset --dry-run
+    runApply dry-run "" --dry-run
     checkRc "dry-run" 0
     stateFp "${fp}.after-dry"
     checkSameFp "dry-run 이 지문을 안 바꿈" "${fp}.before" "${fp}.after-dry"
-    runApply apply harness-reset
+    runApply apply ""
     checkRc "apply" 0
     noteKnownDefects
-    checkCommon harness-reset
+    checkCommon ""
     checkOldApplied
     check "taskspace 경고: ~/code/personal" taskspaceWarned "${W}/home/code/personal"
     check "taskspace 경고: 회사 workspace 아래 ts" taskspaceWarned "${W}/home/code/workspace/ts"
@@ -1741,12 +1809,12 @@ scenarioO1() {
 scenarioO2() {
     ensureSnap o1-after
     restoreSnap o1-after
-    fetchScript harness-reset
-    runApply apply harness-reset
+    fetchScript master
+    runApply apply ""
     checkRc "다시 apply" 0
     stateFp "${LOGS}/o2-after.fp"
     checkSameFp "멱등 (O1 뒤 지문과 같음)" "${LOGS}/o1-after.fp" "${LOGS}/o2-after.fp"
-    checkCommon harness-reset
+    checkCommon ""
     saveSnap o2-after
 }
 
@@ -1755,7 +1823,7 @@ scenarioO3() {
 
     ensureSnap o2-after
     restoreSnap o2-after
-    fetchScript harness-reset
+    fetchScript master
     runRollback rollback
     checkRc "rollback" 0
     currentBaseline >"${LOGS}/O3.baseline"
@@ -1765,7 +1833,7 @@ scenarioO3() {
     check "~/.codex/AGENTS.md 링크" test -L "${home}/.codex/AGENTS.md"
     check "~/.claude/workstyle 되살아남" bash -c '[[ -e "$1" ]]' bash "${home}/.claude/workstyle"
     check "rules/workstyle 없음" bash -c '[[ ! -e "$1" ]]' bash "${home}/.claude/rules/workstyle"
-    check "dotfiles 옛 브랜치 (master)" dotfilesBranchIs master
+    check "dotfiles 가 태그로 detach (병합 뒤 rollback)" dotfilesAtRemote "refs/tags/${TAG}^{commit}"
     check "개인 마켓플레이스 ref ${TAG}" marketplaceRefIs "${TAG}"
     check "가짜 launchctl 에 예약 작업 모두 등록" launchdAllLoaded
     check "자동 갱신 잠금 풀림" noLock
@@ -1776,12 +1844,12 @@ scenarioO4() {
     ensureSnap o3-after
     ensureSnap o2-after
     restoreSnap o3-after
-    fetchScript harness-reset
-    runApply apply harness-reset
+    fetchScript master
+    runApply apply ""
     checkRc "apply (rollback 뒤)" 0
     stateFp "${LOGS}/o4-after.fp"
     checkSameFp "O2 와 같은 상태" "${LOGS}/o2-after.fp" "${LOGS}/o4-after.fp"
-    checkCommon harness-reset
+    checkCommon ""
 }
 
 # 인자: 설명, 실패시킬 claude 호출 패턴, 몇 번째
@@ -1790,17 +1858,18 @@ runInterrupted() {
     local glob=$2
     local nth=$3
 
-    restoreSnap old
-    fetchScript harness-reset
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
     HR_EXTRA=("PATH=${BIN_FAIL}:${BIN}:${SYS_PATH}" "FAKE_FAIL_GLOB=${glob}" "FAKE_FAIL_NTH=${nth}")
-    runApply "apply-fail-${label}" harness-reset
+    runApply "apply-fail-${label}" ""
     HR_EXTRA=()
     checkRcNonZero "${label}: 첫 실행이 멈춤"
     check "${label}: settings.json → dotfiles" linkIs "${W}/home/.claude/settings.json" "${W}/home/.dotfiles/claude/settings.json"
     check "${label}: dotfiles 깨끗함 (settings 되돌림)" dotfilesClean
     check "${label}: 잠금 풀림" noLock
     check "${label}: 일부러 실패시킨 호출이 있었음" grep -q 'claude-fail' "${W}/calls.log"
-    runApply "apply-again-${label}" harness-reset
+    runApply "apply-again-${label}" ""
     checkRc "${label}: 래퍼 없이 다시 apply" 0
     stateFp "${LOGS}/O5-${label}.fp"
     checkSameFp "${label}: O2 와 같은 상태" "${LOGS}/o2-after.fp" "${LOGS}/O5-${label}.fp"
@@ -1809,7 +1878,7 @@ runInterrupted() {
 scenarioO5() {
     ensureOld
     ensureSnap o2-after
-    runInterrupted "마켓플레이스-add" "plugin marketplace add *socoolbear*" 1
+    runInterrupted "마켓플레이스-update" "plugin marketplace update *socoolbear*" 1
     flushCalls
     runInterrupted "6단계-uninstall" "plugin uninstall *-lsp@*" 2
 }
@@ -1819,15 +1888,16 @@ scenarioO6() {
     local lockDir
 
     ensureOld
-    restoreSnap old
-    fetchScript harness-reset
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
     lockDir="${W}/home/.local/state/dotfiles-update/lock"
     mkdir -p "${lockDir}"
     sleep 3600 &
     LOCK_SLEEPER=$!
     echo "${LOCK_SLEEPER}" >"${lockDir}/pid"
     stateFp "${fp}.lock-before"
-    runApply apply-locked harness-reset
+    runApply apply-locked ""
     checkRc "잠금을 산 pid 가 쥐고 있음 → 사전 점검이 막음" 1
     stateFp "${fp}.lock-after"
     checkSameFp "지문 그대로 (잠금)" "${fp}.lock-before" "${fp}.lock-after"
@@ -1835,11 +1905,12 @@ scenarioO6() {
     LOCK_SLEEPER=""
 
     flushCalls
-    restoreSnap old
-    fetchScript harness-reset
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
     echo "미커밋 파일" >"${W}/home/.dotfiles/untracked-test.txt"
     stateFp "${fp}.dirty-before"
-    runApply apply-dirty harness-reset
+    runApply apply-dirty ""
     checkRc "dotfiles 에 미추적 파일 → 사전 점검이 막음" 1
     stateFp "${fp}.dirty-after"
     checkSameFp "지문 그대로 (미추적 파일)" "${fp}.dirty-before" "${fp}.dirty-after"
@@ -1865,7 +1936,7 @@ scenarioM1() {
     restoreSnap o2-merged
     fetchScript master
     runApply apply ""
-    checkRc "apply (이 장비 = --ref harness-reset 로 적용된 장비)" 0
+    checkRc "apply (병합 전에 --ref harness-reset 로 적용된 장비)" 0
     noteKnownDefects
     checkCommon ""
     checkMerged
@@ -2223,7 +2294,8 @@ ensureSnap() {
         o2-after) runScenario O2 ;;
         o3-after) runScenario O3 ;;
         old-merged) ensureOld; makeMerged old old-merged ;;
-        o2-merged) ensureSnap o2-after; makeMerged o2-after o2-merged ;;
+        base-merged) makeMerged base base-merged ;;
+        o2-merged) ensureSnap o2-after; makeRefApplied o2-after o2-merged ;;
         m2-after) runScenario M2 ;;
         g3-after) runScenario G3 ;;
         *) die "모르는 스냅샷: $1" ;;
@@ -2350,6 +2422,7 @@ main() {
     writeProbe
     writeOldBase
     writeMerge
+    writeRefApplied
     writeAutoUpdate
     writeM6Observe
 

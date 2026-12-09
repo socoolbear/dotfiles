@@ -133,6 +133,13 @@ mise trust ~/.dotfiles/mise/config.toml
   ```
 
 - 한 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → 막힘이 없으면 "적용할까요? [y/N]" 한 번 (경고도 이 질문 하나로) → 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣음 — 메인 세션에 그대로 붙여 넣습니다
+- 장비마다 업무가 달라 하네스 세부 (그 장비에만 깐 플러그인 · 손으로 넣은 설정 · 개인 규칙 · 스킬) 가 다를 수 있어, 사전 점검이 「이 장비에만 있는 것」 을 알립니다 — 그대로 둠 (목록 밖 플러그인 · 마켓플레이스 · MCP · `rules/` 의 workstyle 밖 파일 · 사용자 스킬 · 에이전트 · 명령 · `settings.local.json`) · 딸려 지워짐 (지울 마켓플레이스에서 깐 목록 밖 플러그인 · 회사 workspace 와 이름만 같은 스킬 등) · `make sync` 가 바꿀 것 (링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 손으로 고친 plist) · settings 키 차이 (값은 쓰지 않음) · 앞선 저장소. dotfiles 에 원격에 없는 로컬 커밋이 있으면 막습니다
+- 다른 장비 절차
+  1. 한 줄을 쳐서 사전 점검을 보고 "적용할까요?" 에 `n` — 요약이 클립보드에 들어갑니다
+  2. 요약을 메인 세션에 붙여 넣고 「이 장비에만 있는 것」 의 항목마다 정합니다: 표준에 넣음 (dotfiles · cc-marketplace 에 커밋) / 이 장비에만 지킴 (`~/.config/claude/machine.json` 의 `enabledPlugins` 에 `true` 로 · `extraKnownMarketplaces` 에 선언 — 지울 목록과 겹쳐도 지우지 않습니다) / 버림
+  3. 같은 한 줄을 다시 쳐서 `y`
+- machine.json 으로 지키는 것은 플러그인 · 마켓플레이스뿐입니다. 지울 목록의 MCP · 경로 · 회사 workspace 와 이름이 같은 스킬은 지키지 못하니, 남길 것이면 표준 목록 (`harness-reset.sh` 의 `REMOVE_*`) 을 고치거나 적용 뒤 백업에서 되살립니다
+- 백업 (`~/backup_dotfiles/harness-<날짜>-<시각>-<장비>.tar.gz`) 은 실행마다 새로 만들고 `make sync` 가 링크로 바꾸거나 덮어쓸 실파일 · 실폴더 · plist 도 담습니다. 옛 하네스로 되돌릴 때는 가장 오래된 archive 를 씁니다 (실패 때 안내에 나옴)
 - 다시 쳐도 남은 것만 하고 (할 일이 없으면 점검만), 실패하면 원인을 고친 뒤 같은 한 줄을 다시 칩니다. 단계를 따로 돌리려면 `bash ~/.dotfiles/scripts/harness-reset.sh apply [--dry-run] [--yes]` · `rollback <archive>` (`--help`)
 - taskspace 워크스페이스 (`~/code/personal` · 회사 workspace 와 그 아래) 는 점검만 하고 반영은 하지 않습니다 — 반영이 남았다고 나오면 그 워크스페이스에서 세션을 열어 taskspace upgrade
 

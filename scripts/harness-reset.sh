@@ -25,10 +25,18 @@
 # 사전 점검만 보려면 apply --dry-run, 적용 뒤 점검만 다시 보려면 apply 를 다시 돌린다 (할 일이 없으면 점검만 돈다)
 #
 # apply 의 순서 — 단계마다 지금 상태를 먼저 보고, 이미 끝났으면 건너뛴다 (실패한 뒤 다시 돌리면 남은 것만 한다)
-#   1 사전 점검 (막음 · 경고 · 정보를 모아 한 번에. 막히면 아무것도 바꾸지 않고 rc 1, 경고가 있으면 터미널에서 한 번 묻는다) · 자동 갱신 잠금
-#   2 백업   3 dotfiles 브랜치   4 개인 마켓플레이스 · 남길 플러그인 · cc-safety-net 정책 파일   5 make sync   6 걷어냄
+#   1 사전 점검 (막음 · 경고 · 정보 · 이 장비에만 있는 것을 모아 한 번에. 막히면 아무것도 바꾸지 않고 rc 1, 경고가 있으면 터미널에서 한 번 묻는다) · 자동 갱신 잠금
+#   2 백업 (실행마다 새로 — make sync 가 바꿀 실파일 · 실폴더 · plist 포함)   3 dotfiles 브랜치   4 개인 마켓플레이스 · 남길 플러그인 · cc-safety-net 정책 파일   5 make sync   6 걷어냄
 #   7 회사 workspace pull · 옮긴 스킬 정리 · taskspace 워크스페이스 점검 (알리기만)   8 확인 · 장비 점검 (machine.sh · doctor.sh — 남은 FAIL · WARN 은 경고)
 #   9 잠금 풀고 사람이 볼 항목
+#
+# 이 장비에만 있는 것 — 장비마다 업무가 달라 플러그인 · 손으로 넣은 설정 · 규칙 · 스킬이 다를 수 있다. 사전 점검이 알리기만 한다:
+#   [그대로 둠] 목록 밖 플러그인 · 마켓플레이스 · MCP · rules/ 의 workstyle 밖 · 사용자 스킬 · 에이전트 · 명령 · settings.local.json
+#   [딸려 지워짐] 지울 마켓플레이스의 목록 밖 플러그인 · 개인 마켓플레이스를 다시 등록하며 빠지는 플러그인 · 회사 workspace 와 이름만 같은 스킬 · 옛 규칙 사본에서 고친 파일
+#   [make sync] 링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 새 틀과 다른 plist   [settings] 지금과 맞출 settings 의 키 차이 (값은 쓰지 않음)   [git] 앞선 · 갈라진 저장소
+# 지키기: ~/.config/claude/machine.json (cc · cct 가 --settings 로 싣는 장비별 설정) 의 enabledPlugins 에서 켠 플러그인과
+#   extraKnownMarketplaces 에 선언한 마켓플레이스는 지울 목록에서 뺀다 (지킨 플러그인의 마켓플레이스도). datadog 처럼 지울 목록과 겹치면 machine.json 이 이긴다
+# dotfiles 의 지금 커밋에 원격에 없는 로컬 커밋이 있으면 사전 점검이 막는다
 #
 # settings.json 지키기 — ~/.claude/settings.json 은 dotfiles 파일로 가는 링크인데 `claude plugin` 명령이 이 파일을 다시 쓴다
 # (marketplace remove 는 enabledPlugins 항목까지 지운다). 그런 명령을 묶어 돌리기 전에 떠 두고 끝나면 (실패 · 중단 때도) 되돌린다.
@@ -75,6 +83,8 @@ HOST="${HARNESS_RESET_HOST:-$(scutil --get LocalHostName 2>/dev/null || hostname
 readonly HOST
 readonly TASKSPACES="${HARNESS_RESET_TASKSPACES:-${HOME}/code/personal}"
 readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
+# 장비별 Claude 설정 (dotfiles 밖, cc · cct 가 --settings 로 싣는다) — 여기서 켠 플러그인 · 선언한 마켓플레이스는 지울 목록에서 뺀다
+readonly MACHINE_SETTINGS="${PRIVATE_CONFIG_DIR}/machine.json"
 
 # 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다.
 # 검토한 판은 빈칸으로 나눠 적는다 — 먼저 깐 장비는 자동 갱신을 꺼 둬 옛 판에 머물고, 새로 등록하는 장비는 그때의 최신 판이 깔린다
@@ -190,7 +200,6 @@ REF=""
 TARGET=""
 SETTINGS_TREE=""
 ARCHIVE=""
-ARCHIVE_MADE=""
 ROLLBACK_TREE=""
 SETTINGS_SAVED=""
 SETTINGS_LINK=""
@@ -202,6 +211,12 @@ POLICY_CREATED=""
 PREFLIGHT_REPORT=""
 WARNINGS=()
 TOP_ALERTS=()
+# machine.json 이 지킨 것 (지울 목록에서 뺌) · 그중 이미 깔린 플러그인 (개인 마켓플레이스를 다시 등록해 빠지면 다시 깐다)
+MACHINE_KEEP_PLUGINS=()
+MACHINE_KEEP_MARKETPLACES=()
+MACHINE_KEEP_INSTALLED=()
+# make sync 가 링크로 바꾸거나 지우고 다시 거는 실파일 · 실폴더 · 새 틀과 다른 plist — 사전 점검이 찾고 백업이 담는다 (rollback 이 make sync 뒤 되살림)
+SYNC_REAL_PATHS=()
 
 usage() {
     cat <<'EOF'
@@ -384,12 +399,15 @@ onExit() {
     # 사전 점검에서 멈춘 것은 아무것도 바꾸지 않았으므로 이어서 · 되돌리기 안내를 내지 않는다
     if (( status != 0 )) && [[ -z "${DRY_RUN}" && -n "${RUN_STARTED}" ]]; then
         local script="${HARNESS_RESET_ORIGIN:-${BASH_SOURCE[0]}}"
+        local first
+
+        first=${ARCHIVE:-$(firstArchive || true)}
 
         say ""
         say "실패로 멈췄습니다. settings.json 은 되돌렸고 잠금은 풀었습니다. 반쯤 된 상태는 자동으로 되돌리지 않습니다."
         say "  로그: ${LOG}"
         say "  원인을 고친 뒤 이어서: bash ${script} ${COMMAND}${REF:+ --ref ${REF}}${ARCHIVE:+ ${ARCHIVE}}"
-        say "  옛 하네스로 되돌리기: bash ${script} rollback ${ARCHIVE_MADE:-${ARCHIVE:-${BACKUP_DIR}/harness-<날짜>-${HOST}.tar.gz}}"
+        say "  옛 하네스로 되돌리기: bash ${script} rollback ${first:-${BACKUP_DIR}/harness-<날짜>-<시각>-${HOST}.tar.gz}"
     fi
 
     removeCopy || true
@@ -741,6 +759,7 @@ preflightRemotes() {
         addBlock "원격 dotfiles 의 ${TARGET} 가 아직 옛 구성이다 (claude/CLAUDE.md 가 있거나 harness-reset.sh 가 없음) — push 를 확인"
     fi
 
+    blockLocalCommits
     [[ -z "${REF}" ]] || refs=("refs/heads/${REF}" "refs/tags/${REF}")
 
     if ! git ls-remote --exit-code "${MARKETPLACE_URL}" "${refs[@]}" >/dev/null 2>&1; then
@@ -769,7 +788,7 @@ preflightMachine() {
         fi
     fi
 
-    for id in "${KEEP_PLUGINS[@]}" "${REMOVE_PLUGINS[@]}"; do
+    for id in "${KEEP_PLUGINS[@]}" ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
         while IFS=$'\t' read -r scope project; do
             [[ -n "${scope}" ]] || continue
             addCaution "${id} 가 ${scope} 범위로 깔려 있다${project:+ (${project})} — 이 스크립트는 사용자 범위만 다루므로 두었다. 그 프로젝트에서 직접"
@@ -788,13 +807,13 @@ describeState() {
         fi
     done
 
-    for id in "${REMOVE_PLUGINS[@]}"; do
+    for id in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
         if isPluginInstalled "${id}"; then
             plugins=$((plugins + 1))
         fi
     done
 
-    for name in "${REMOVE_MARKETPLACES[@]}"; do
+    for name in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
         if isMarketplaceKnown "${name}"; then
             marketplaces=$((marketplaces + 1))
         fi
@@ -841,6 +860,358 @@ preflightInfo() {
     addInfo "떠 있는 Claude 세션 ${count}개"
 }
 
+# dotfiles 의 지금 커밋에 원격 · 태그 어디에도 없는 커밋이 있으면 막는다 — 3단계가 다른 브랜치로 바꾸면 그 커밋이 걸리지 않고, 같은 브랜치면 ff-only 에서 멈춘다
+blockLocalCommits() {
+    local count
+
+    count=$(git -C "${DOTFILES_DIR}" rev-list --count HEAD --not --remotes --tags 2>/dev/null || echo 0)
+    (( count == 0 )) && return 0
+    addBlock "dotfiles 의 지금 브랜치 ($(currentBranchOf "${DOTFILES_DIR}")) 에 원격에 없는 로컬 커밋이 ${count}개 있다 — push 하거나 정리한 뒤 다시 실행 (git -C ${DOTFILES_DIR} log --oneline HEAD --not --remotes)"
+}
+
+#--------------------------------------------------------------------------
+# 1 사전 점검 — 이 장비에만 있는 것 (장비마다 업무가 달라 플러그인 · 손으로 넣은 설정 · 규칙 · 스킬이 다를 수 있다).
+# 알리기만 한다. 사람이 항목마다 표준에 넣을지 · machine.json 에 지킬 목록으로 둘지 · 버릴지 정한다
+#--------------------------------------------------------------------------
+
+PRE_LOCAL=()
+
+addLocal() {
+    PRE_LOCAL+=("$*")
+}
+
+# 인자: 경로 — 홈 아래면 ~ 로 줄여 보인다 (치환 글의 맨 ~ 는 다시 홈으로 펼쳐져 변수로 넣는다)
+shortPath() {
+    local tilde="~"
+
+    printf '%s\n' "${1/#${HOME}/${tilde}}"
+}
+
+# 인자: 찾을 값, 목록... — 목록에 있는가
+isListed() {
+    local needle=$1
+    local item
+    shift
+
+    for item in "$@"; do
+        [[ "${item}" == "${needle}" ]] && return 0
+    done
+
+    return 1
+}
+
+# machine.json 에서 켠 플러그인 · 선언한 마켓플레이스를 지울 목록에서 뺀다. 지킨 플러그인의 마켓플레이스도 지킨다 (마켓플레이스를 지우면 그 플러그인도 빠진다)
+loadMachineKeep() {
+    local line kept=()
+
+    [[ -f "${MACHINE_SETTINGS}" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+
+    if ! jq -e 'type == "object"' "${MACHINE_SETTINGS}" >/dev/null 2>&1; then
+        addCaution "${MACHINE_SETTINGS} 를 JSON 으로 읽지 못했다 — 지킬 목록 없이 간다 (cc · cct 도 이 파일을 --settings 로 싣는다)"
+        return 0
+    fi
+
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && MACHINE_KEEP_PLUGINS+=("${line}")
+    done < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "${MACHINE_SETTINGS}")
+
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && MACHINE_KEEP_MARKETPLACES+=("${line}")
+    done < <(jq -r '((.extraKnownMarketplaces // {} | keys[]), (.enabledPlugins // {} | to_entries[] | select(.value == true) | .key | split("@") | last))' "${MACHINE_SETTINGS}" | awk '!seen[$0]++')
+
+    for line in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
+        isListed "${line}" ${MACHINE_KEEP_PLUGINS[@]+"${MACHINE_KEEP_PLUGINS[@]}"} || kept+=("${line}")
+    done
+
+    REMOVE_PLUGINS=(${kept[@]+"${kept[@]}"})
+    kept=()
+
+    for line in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
+        isListed "${line}" ${MACHINE_KEEP_MARKETPLACES[@]+"${MACHINE_KEEP_MARKETPLACES[@]}"} || kept+=("${line}")
+    done
+
+    REMOVE_MARKETPLACES=(${kept[@]+"${kept[@]}"})
+
+    for line in ${MACHINE_KEEP_PLUGINS[@]+"${MACHINE_KEEP_PLUGINS[@]}"}; do
+        isPluginInstalled "${line}" && MACHINE_KEEP_INSTALLED+=("${line}")
+    done
+
+    return 0
+}
+
+# 인자: 맞출 트리 안의 경로 — 그 파일 내용
+targetTreeFile() {
+    git -C "${DOTFILES_DIR}" show "origin/${TARGET}:$1" 2>/dev/null
+}
+
+userInstalledPlugins() {
+    [[ -f "${INSTALLED}" ]] || return 0
+    jq -r '.plugins // {} | to_entries[] | select(any(.value[]?; (.scope // "user") == "user")) | .key' "${INSTALLED}"
+}
+
+# 인자: 스킬 이름 — 회사 workspace 의 같은 이름 스킬 SKILL.md (지금 파일, 없으면 원격 기본 브랜치)
+workspaceSkill() {
+    local branch
+
+    if [[ -f "${WORKSPACE_DIR}/.claude/skills/$1/SKILL.md" ]]; then
+        cat "${WORKSPACE_DIR}/.claude/skills/$1/SKILL.md"
+        return 0
+    fi
+
+    branch=$(defaultBranchOf "${WORKSPACE_DIR}")
+    [[ -n "${branch}" ]] || return 1
+    git -C "${WORKSPACE_DIR}" show "origin/${branch}:.claude/skills/$1/SKILL.md" 2>/dev/null
+}
+
+# 목록 밖 플러그인 · machine.json 이 지킨 것 · 마켓플레이스를 지우거나 개인 마켓플레이스를 다시 등록하며 딸려 빠지는 것
+findLocalPlugins() {
+    local id marketplace standard have reRegister=""
+
+    standard=$(targetTreeFile claude/settings.json | jq -r '.enabledPlugins // {} | keys[]' 2>/dev/null || true)
+    have=$(marketplaceRef)
+    [[ "${have}" == "-" || "${have}" == "${REF}" ]] || reRegister=1
+
+    while IFS= read -r id; do
+        [[ -n "${id}" ]] || continue
+        marketplace=${id##*@}
+
+        if isListed "${id}" ${MACHINE_KEEP_PLUGINS[@]+"${MACHINE_KEEP_PLUGINS[@]}"}; then
+            addLocal "[그대로 둠] 플러그인 ${id} — machine.json 이 켜서 지킴${reRegister:+ (개인 마켓플레이스를 다시 등록해 빠지면 다시 깐다)}"
+            continue
+        fi
+
+        isListed "${id}" "${KEEP_PLUGINS[@]}" ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"} && continue
+
+        if isListed "${marketplace}" ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; then
+            addLocal "[딸려 지워짐] 플러그인 ${id} — 마켓플레이스 ${marketplace} 를 지우며 데이터와 함께 빠진다"
+        elif [[ "${marketplace}" == "${MARKETPLACE}" && -n "${reRegister}" ]]; then
+            addLocal "[딸려 지워짐] 플러그인 ${id} — 개인 마켓플레이스를 다시 등록하며 빠진다 (데이터 포함)"
+        elif ! grep -qxF "${id}" <<<"${standard}"; then
+            addLocal "[그대로 둠] 플러그인 ${id} (표준 목록 밖)"
+        fi
+    done < <(userInstalledPlugins)
+}
+
+# 목록 밖 마켓플레이스 · MCP — 맞출 settings 가 선언했거나 켠 플러그인이 쓰는 마켓플레이스는 표준이다.
+# claude-plugins-official 은 Claude Code 가 스스로 등록하므로 machine.json 이 지킬 때만 알린다
+findLocalMarketplacesAndMcp() {
+    local name declared
+
+    declared=$(targetTreeFile claude/settings.json | jq -r '(.extraKnownMarketplaces // {} | keys[]), (.enabledPlugins // {} | keys[] | split("@") | last)' 2>/dev/null || true)
+
+    if [[ -f "${KNOWN}" ]]; then
+        while IFS= read -r name; do
+            [[ -n "${name}" && "${name}" != "${MARKETPLACE}" ]] || continue
+            isListed "${name}" ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"} && continue
+            grep -qxF "${name}" <<<"${declared}" && continue
+
+            if isListed "${name}" ${MACHINE_KEEP_MARKETPLACES[@]+"${MACHINE_KEEP_MARKETPLACES[@]}"}; then
+                addLocal "[그대로 둠] 마켓플레이스 ${name} — machine.json 이 지킴"
+            elif [[ "${name}" != claude-plugins-official ]]; then
+                addLocal "[그대로 둠] 마켓플레이스 ${name} (표준 목록 밖)"
+            fi
+        done < <(jq -r 'keys[]' "${KNOWN}")
+    fi
+
+    [[ -f "${CLAUDE_JSON}" ]] || return 0
+
+    while IFS= read -r name; do
+        [[ -n "${name}" ]] || continue
+        isListed "${name}" "${REMOVE_MCP[@]}" || addLocal "[그대로 둠] 사용자 범위 MCP ${name}"
+    done < <(jq -r '.mcpServers // {} | keys[]' "${CLAUDE_JSON}")
+}
+
+# rules/ 의 workstyle 밖 파일 · 사용자 스킬 · 에이전트 · 명령 · settings.local.json
+findLocalClaudeFiles() {
+    local entry kind name
+
+    for entry in "${CLAUDE_DIR}"/rules/*; do
+        [[ -e "${entry}" || -L "${entry}" ]] || continue
+        [[ "$(basename "${entry}")" != workstyle ]] || continue
+        addLocal "[그대로 둠] 규칙 $(shortPath "${entry}")"
+    done
+
+    for kind in skills agents commands; do
+        for entry in "${CLAUDE_DIR}/${kind}"/*; do
+            [[ -e "${entry}" || -L "${entry}" ]] || continue
+            isListed "${entry}" "${REMOVE_PATHS[@]}" && continue
+            name=$(basename "${entry}")
+
+            if [[ "${kind}" == skills && -d "${entry}" && ! -L "${entry}" ]] && isWorkspacePresent && workspaceSkill "${name}" >/dev/null; then
+                cmp -s <(workspaceSkill "${name}") "${entry}/SKILL.md" \
+                    || addLocal "[딸려 지워짐] 사용자 스킬 ${name} — 회사 workspace 의 같은 이름 스킬과 SKILL.md 가 달라도 지운다 (백업에만 남음)"
+                continue
+            fi
+
+            addLocal "[그대로 둠] 사용자 ${kind} ${name}"
+        done
+    done
+
+    [[ ! -e "${CLAUDE_DIR}/settings.local.json" ]] || addLocal "[그대로 둠] $(shortPath "${CLAUDE_DIR}")/settings.local.json (Claude Code 가 사용자 수준에서는 읽지 않는다)"
+}
+
+# 옛 규칙 사본 폴더 안에서 사본을 만든 뒤 고친 파일
+findEditedOldRules() {
+    local folder="${CLAUDE_DIR}/workstyle"
+    local edited
+
+    [[ ! -L "${folder}" && -f "${folder}/.synced-copy" ]] || return 0
+    edited=$(find "${folder}" -type f -newer "${folder}/.synced-copy" ! -name .synced-copy 2>/dev/null | sed "s|^${folder}/||" | head -5 | tr '\n' ' ')
+    [[ -z "${edited}" ]] || addLocal "[딸려 지워짐] 옛 규칙 사본 $(shortPath "${folder}") — 사본 뒤에 고친 파일: ${edited}(백업에만 남음)"
+}
+
+# 인자: Makefile 변수 이름 — 맞출 트리의 Makefile 에서 그 목록 (src:dst 한 줄씩)
+syncLinkList() {
+    targetTreeFile Makefile | awk -v name="$1" '
+        $1 == name && $2 == ":=" { on = 1; next }
+        on { for (i = 1; i <= NF; i++) if ($i != "\\") print $i; if ($NF != "\\") exit }'
+}
+
+# 인자: 종류 (single · dir), src:dst — make sync 가 그 자리에서 할 일 중 알릴 것. 실파일 · 실폴더는 백업 대상에 넣는다
+checkSyncTarget() {
+    local kind=$1
+    local entry=$2
+    local source="${DOTFILES_DIR}/${entry%%:*}"
+    local target="${HOME}/${entry##*:}"
+    local shown
+    local link
+
+    shown=$(shortPath "${target}")
+
+    if [[ -L "${target}" ]]; then
+        link=$(readlink "${target}")
+        [[ "${link}" != "${source}" ]] || return 0
+
+        if [[ "${kind}" == single ]]; then
+            addLocal "[make sync] ${shown}: 다른 곳으로 가는 링크 (→ ${link}) — make sync 가 그대로 둬 표준 파일이 걸리지 않는다"
+        else
+            addLocal "[make sync] ${shown}: 다른 곳으로 가는 링크 (→ ${link}) — make sync 가 지우고 표준 폴더로 다시 건다"
+        fi
+
+        return 0
+    fi
+
+    [[ -e "${target}" ]] || return 0
+    SYNC_REAL_PATHS+=("${target}")
+
+    if [[ "${kind}" == single ]]; then
+        addLocal "[make sync] ${shown}: 실파일 — 링크로 바뀐다 (백업에 담음)"
+    else
+        addLocal "[make sync] ${shown}: 실폴더 — 지우고 링크로 바뀐다 (백업에 담음)"
+    fi
+}
+
+# 인자: 트리 (origin/<브랜치> · HEAD), 틀 경로 — 그 트리의 launchd-agents.sh 가 만들 plist 내용 (render 와 같게)
+renderPlist() {
+    local mark
+
+    mark=$(git -C "${DOTFILES_DIR}" show "$1:scripts/launchd-agents.sh" 2>/dev/null | sed -n 's/^readonly GENERATED_MARK="\(.*\)"$/\1/p')
+    git -C "${DOTFILES_DIR}" show "$1:$2" 2>/dev/null | awk -v mark="${mark}" -v home="${HOME}" 'NR == 1 { print; print mark; next } { gsub(/@HOME@/, home); print }'
+}
+
+# 손으로 고친 실파일 plist — 새 틀로 만들 것과도, 지금 트리의 틀로 만들 것과도 다르다 (지금 틀 그대로면 틀이 바뀐 것뿐이라 알리지 않는다). make sync 가 덮어쓴다
+checkSyncPlists() {
+    local name label plist
+
+    while IFS= read -r name; do
+        [[ "${name}" == *.plist ]] || continue
+        label=$(basename "${name}" .plist)
+        plist="${HOME}/Library/LaunchAgents/${label}.plist"
+        [[ -f "${plist}" && ! -L "${plist}" ]] || continue
+        cmp -s "${plist}" <(renderPlist "origin/${TARGET}" "${name}") && continue
+        cmp -s "${plist}" <(renderPlist HEAD "${name}") && continue
+
+        SYNC_REAL_PATHS+=("${plist}")
+        addLocal "[make sync] ~/Library/LaunchAgents/${label}.plist: dotfiles 의 틀로 만든 것과 다르다 (손으로 고침) — 덮어쓴다 (백업에 담음)"
+    done < <(git -C "${DOTFILES_DIR}" ls-tree --name-only "origin/${TARGET}" launchd/ 2>/dev/null)
+}
+
+findSyncChanges() {
+    local entry
+
+    while IFS= read -r entry; do
+        [[ "${entry}" == *:* ]] && checkSyncTarget single "${entry}"
+    done < <(syncLinkList LINKS_SINGLE)
+
+    while IFS= read -r entry; do
+        [[ "${entry}" == *:* ]] && checkSyncTarget dir "${entry}"
+    done < <(syncLinkList LINKS_DIR)
+
+    checkSyncPlists
+}
+
+# 맞출 settings — checkout 이 만들 내용 (비공개 필터의 smudge 를 거친다), 못 하면 커밋된 내용
+targetSettingsForDiff() {
+    git -C "${DOTFILES_DIR}" cat-file --filters "origin/${TARGET}:claude/settings.json" 2>/dev/null \
+        || targetTreeFile claude/settings.json \
+        || echo '{}'
+}
+
+# 지금 ~/.claude/settings.json 과 맞출 settings 의 키 차이 — 값은 비밀일 수 있어 키 이름과 추가 · 삭제 · 변경만
+findSettingsChanges() {
+    local current="{}"
+    local line
+
+    if [[ -L "${SETTINGS}" && ! "${SETTINGS}" -ef "${DOTFILES_SETTINGS}" ]]; then
+        addCaution "${SETTINGS} 가 dotfiles 가 아닌 곳으로 가는 링크다 (→ $(readlink "${SETTINGS}")) — make sync 가 그대로 둬 새 settings 가 걸리지 않는다"
+    elif [[ -f "${SETTINGS}" && ! -L "${SETTINGS}" ]]; then
+        addLocal "[settings] $(shortPath "${SETTINGS}"): 실파일 — make sync 가 dotfiles 링크로 바꾼다 (백업에 담음)"
+    fi
+
+    [[ ! -f "${SETTINGS}" ]] || current=$(cat "${SETTINGS}")
+
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && addLocal "[settings] ${line}"
+    done < <(jq -rn --argjson cur "$(jq -c . <<<"${current}" 2>/dev/null || echo '{}')" --argjson tgt "$(targetSettingsForDiff | jq -c . 2>/dev/null || echo '{}')" '
+        def names($items): if ($items | length) > 8 then ($items[:8] | join(", ")) + " 외 \($items | length - 8)개" else ($items | join(", ")) end;
+        ["enabledPlugins", "env", "hooks", "permissions", "statusLine"][] as $key
+        | $cur[$key] as $have | $tgt[$key] as $want
+        | select($have != $want)
+        | if ($have | type) == "object" and ($want | type) == "object" then
+            [
+                ((($want | keys) - ($have | keys)) | select(length > 0) | "추가 " + names(.)),
+                ((($have | keys) - ($want | keys)) | select(length > 0) | "삭제 " + names(.)),
+                ([($have | keys)[] as $name | select(($want | has($name)) and $have[$name] != $want[$name]) | $name] | select(length > 0) | "변경 " + names(.))
+            ] | "\($key) (지금 → 맞출 것): " + join(" · ")
+          elif $have == null then "\($key): 맞출 settings 에만 있음"
+          elif $want == null then "\($key): 지금 settings 에만 있음"
+          else "\($key): 값이 다름"
+          end')
+}
+
+# 회사 workspace 가 원격 (마지막으로 받은 것) 과 갈라졌는가 — dotfiles 의 로컬 커밋은 blockLocalCommits 가 막는다
+findGitChanges() {
+    local branch ahead behind others
+
+    others=$(git -C "${DOTFILES_DIR}" rev-list --count --branches --not --remotes --tags HEAD 2>/dev/null || echo 0)
+    (( others == 0 )) || addLocal "[git] dotfiles: 다른 로컬 브랜치에 원격에 없는 커밋 ${others}개 — apply 는 건드리지 않는다"
+
+    isWorkspacePresent || return 0
+    branch=$(defaultBranchOf "${WORKSPACE_DIR}")
+    [[ -n "${branch}" ]] || return 0
+    ahead=$(git -C "${WORKSPACE_DIR}" rev-list --count "origin/${branch}..HEAD" 2>/dev/null || echo 0)
+    behind=$(git -C "${WORKSPACE_DIR}" rev-list --count "HEAD..origin/${branch}" 2>/dev/null || echo 0)
+    (( ahead > 0 )) || return 0
+
+    if (( behind > 0 )); then
+        addCaution "회사 workspace 가 원격 ${branch} 와 갈라졌다 (로컬 커밋 ${ahead}개 · 받을 커밋 ${behind}개) — 7단계 pull 이 받지 못한다"
+        return 0
+    fi
+
+    addLocal "[git] 회사 workspace: 원격 ${branch} 에 없는 로컬 커밋 ${ahead}개 — push 할지 정한다"
+}
+
+preflightLocal() {
+    findLocalPlugins
+    findLocalMarketplacesAndMcp
+    findLocalClaudeFiles
+    findEditedOldRules
+    findSyncChanges
+    findSettingsChanges
+    findGitChanges
+}
+
 printPreflight() {
     local line
 
@@ -868,6 +1239,17 @@ printPreflight() {
     fi
 
     (( ${#PRE_BLOCKS[@]} + ${#PRE_CAUTIONS[@]} > 0 )) || report "  막는 것 · 경고 없음"
+
+    if (( ${#PRE_LOCAL[@]} == 0 )); then
+        report "  이 장비에만 있는 것 없음"
+        return 0
+    fi
+
+    report "  이 장비에만 있는 것 ${#PRE_LOCAL[@]}건 — 항목마다 표준에 넣을지 · $(shortPath "${MACHINE_SETTINGS}") 에 지킬 것으로 둘지 · 버릴지 정한다:"
+
+    for line in "${PRE_LOCAL[@]}"; do
+        report "    ${line}"
+    done
 }
 
 # 경고가 있고 표준입력이 터미널이며 --yes 가 없을 때만 한 번 묻는다. 터미널이 아니면 묻지 않고 진행하고 경고는 끝에 다시 낸다
@@ -894,9 +1276,11 @@ preflightApply() {
 
     # git · jq · 저장소가 있어야 보는 것
     if [[ -z "$(missingTools)" ]] && isDotfilesRepo; then
+        loadMachineKeep
         preflightRemotes
         preflightMachine
         preflightInfo
+        [[ -z "${TARGET}" ]] || preflightLocal
     fi
 
     printPreflight
@@ -913,7 +1297,8 @@ preflightApply() {
 # 2 백업
 #--------------------------------------------------------------------------
 
-existingArchive() {
+# 이 장비의 archive — 새것부터 (만든 시각 순). 백업은 실행마다 새로 만든다
+archivesNewestFirst() {
     local archives
 
     shopt -s nullglob
@@ -921,7 +1306,13 @@ existingArchive() {
     shopt -u nullglob
 
     (( ${#archives[@]} > 0 )) || return 0
-    printf '%s\n' "${archives[0]}"
+    # shellcheck disable=SC2012 # 이름은 이 스크립트가 만든 꼴 (빈칸 · 줄바꿈 없음)
+    ls -1t "${archives[@]}"
+}
+
+# 옛 하네스로 되돌릴 archive — 가장 먼저 만든 것 (첫 apply 가 걷어내기 전 상태)
+firstArchive() {
+    archivesNewestFirst | tail -1
 }
 
 writeManifest() {
@@ -931,10 +1322,11 @@ writeManifest() {
     {
         say "# 하네스 reset 백업 — ${HOST} · $(date '+%Y-%m-%d %H:%M:%S')"
         say ""
-        say "harness-reset.sh apply 가 걷어내기 전에 만든 것. 되돌리기: bash ~/.dotfiles/scripts/harness-reset.sh rollback <이 파일>"
+        say "harness-reset.sh apply 가 걷어내기 전에 만든 것 (실행마다 새로). 옛 하네스로 되돌리기: bash ~/.dotfiles/scripts/harness-reset.sh rollback <이 장비의 가장 오래된 archive>"
         # shellcheck disable=SC2088 # 안내 글 속 경로
         say "~/.claude.json · plugins/*.json · LaunchAgents 는 기록용 (rollback 은 MCP 만 골라 되살린다)."
         say "config-claude/ 는 ~/.config/claude 링크가 가리키던 내용이다."
+        say "sync-real.txt 는 make sync 가 링크로 바꾸거나 덮어쓸 실파일 · 실폴더 · plist 다 — rollback 이 make sync 뒤 되살린다."
         say ""
         # shellcheck disable=SC2088 # 안내 글 속 경로
         say "~/.claude/settings.json 이 담겼으면 dotfiles 링크가 아니던 실파일이다 — 기록용 (rollback 은 되살리지 않는다)."
@@ -969,16 +1361,8 @@ copyPrivateConfig() {
 }
 
 makeBackup() {
-    local existing path final staging
+    local path final staging
     local members=()
-
-    existing=$(existingArchive)
-
-    if [[ -n "${existing}" ]]; then
-        ARCHIVE_MADE="${existing}"
-        say "  이 장비의 백업이 이미 있다 — 건너뜀 (${existing})"
-        return 0
-    fi
 
     for path in "${BACKUP_PATHS[@]}"; do
         [[ -e "${path}" || -L "${path}" ]] && members+=("${path#/}")
@@ -989,13 +1373,18 @@ makeBackup() {
         members+=("${SETTINGS#/}")
     fi
 
-    final="${BACKUP_DIR}/harness-$(date +%Y-%m-%d)-${HOST}.tar.gz"
+    # make sync 가 링크로 바꾸거나 덮어쓸 실파일 · 실폴더 · plist (사전 점검이 찾음)
+    for path in ${SYNC_REAL_PATHS[@]+"${SYNC_REAL_PATHS[@]}"}; do
+        isListed "${path#/}" ${members[@]+"${members[@]}"} || members+=("${path#/}")
+    done
+
+    final="${BACKUP_DIR}/harness-$(date +%Y-%m-%d-%H%M%S)-${HOST}.tar.gz"
 
     # 빈 배열 전개는 ${members[@]+...} 꼴로 — /bin/bash 3.2 는 set -u 에서 빈 "${members[@]}" 를 unbound 로 본다
     if [[ -n "${DRY_RUN}" ]]; then
-        say "  [dry] 백업 만들기: ${final}"
+        say "  [dry] 백업 만들기 (실행마다 새로): ${final}"
         (( ${#members[@]} == 0 )) || printf '    /%s\n' "${members[@]}"
-        say "    + ${PRIVATE_CONFIG_DIR} 의 내용 · MANIFEST.md · heads.txt · launchctl-list.txt"
+        say "    + ${PRIVATE_CONFIG_DIR} 의 내용 · MANIFEST.md · heads.txt · launchctl-list.txt · sync-real.txt"
         return 0
     fi
 
@@ -1003,8 +1392,9 @@ makeBackup() {
     staging=$(makeTempDir)
     writeManifest "${staging}" ${members[@]+"${members[@]}"}
     copyPrivateConfig "${staging}"
+    printf '%s\n' ${SYNC_REAL_PATHS[@]+"${SYNC_REAL_PATHS[@]}"} >"${staging}/sync-real.txt"
 
-    # 임시 이름으로 쓴 뒤 바꾼다 — 반쪽 archive 를 "이미 있음" 으로 보지 않게
+    # 임시 이름으로 쓴 뒤 바꾼다 — 반쪽 archive 가 남지 않게
     if ! (umask 077 && tar -czf "${final}.partial" -C "${staging}" . -C / ${members[@]+"${members[@]}"}); then
         rm -rf "${staging}"
         rm -f "${final}.partial"
@@ -1013,8 +1403,8 @@ makeBackup() {
 
     mv "${final}.partial" "${final}"
     rm -rf "${staging}"
-    ARCHIVE_MADE="${final}"
     say "  백업: ${final} ($(du -h "${final}" | cut -f1))"
+    say "  옛 하네스로 되돌릴 archive (가장 오래된 것): $(firstArchive)"
 }
 
 #--------------------------------------------------------------------------
@@ -1252,19 +1642,28 @@ ensureSafetyNetPolicy() {
     say "  cc-safety-net 정책 파일을 만듦 (비밀 파일 보호 끔 · 원격 브랜치 삭제 · 로컬 브랜치 강제 삭제 규칙 끔): ${SAFETY_NET_POLICY}"
 }
 
-# marketplace remove 가 지운 남길 플러그인의 데이터를 백업에서 되살린다 (없거나 다시 깔며 빈 폴더가 된 것만)
+# marketplace remove 가 지운 남길 · 지킨 플러그인의 데이터를 백업에서 되살린다 (없거나 다시 깔며 빈 폴더가 된 것만).
+# 앞 실행이 지운 뒤 멈췄으면 이번 archive 에는 데이터가 없으므로 새 archive 부터 데이터가 든 것을 찾는다
 restorePluginData() {
-    local id dir member
+    local id dir member archive
 
-    [[ -n "${ARCHIVE_MADE}" && -f "${ARCHIVE_MADE}" ]] || return 0
-
-    for id in "${KEEP_PLUGINS[@]}"; do
+    for id in "${KEEP_PLUGINS[@]}" ${MACHINE_KEEP_INSTALLED[@]+"${MACHINE_KEEP_INSTALLED[@]}"}; do
         dir=$(pluginDataDir "${id}")
         [[ -z "$(ls -A "${dir}" 2>/dev/null)" ]] || continue
         member="${dir#/}"
-        tar -tzf "${ARCHIVE_MADE}" "${member}" >/dev/null 2>&1 || continue
-        run tar -xzf "${ARCHIVE_MADE}" -C / "${member}"
+
+        while IFS= read -r archive; do
+            tar -tzf "${archive}" "${member}" >/dev/null 2>&1 || continue
+            run tar -xzf "${archive}" -C / "${member}"
+            break
+        done < <(archivesNewestFirst)
     done
+}
+
+# machine.json 이 지킨 플러그인 중 이 실행 전에 깔려 있던 것 — 개인 마켓플레이스를 다시 등록하며 빠졌으면 다시 깐다 (실패는 경고)
+restoreMachinePlugins() {
+    (( ${#MACHINE_KEEP_INSTALLED[@]} > 0 )) || return 0
+    ensurePlugins warn "${MACHINE_KEEP_INSTALLED[@]}"
 }
 
 #--------------------------------------------------------------------------
@@ -1286,13 +1685,13 @@ removePlugins() {
 
     guardSettings
 
-    for id in "${REMOVE_PLUGINS[@]}"; do
+    for id in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
         isPluginInstalled "${id}" || continue
         found=1
         runClaude plugin uninstall "${id}" --scope user
     done
 
-    for name in "${REMOVE_MARKETPLACES[@]}"; do
+    for name in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
         isMarketplaceKnown "${name}" || continue
         found=1
         runClaude plugin marketplace remove "${name}"
@@ -1548,11 +1947,11 @@ verifyApply() {
         isPluginCurrent "${id}" || problems+=("마켓플레이스의 지금 판이 아니다: ${id}")
     done
 
-    for id in "${REMOVE_PLUGINS[@]}"; do
+    for id in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
         ! isPluginInstalled "${id}" || problems+=("걷어낼 플러그인이 남았다: ${id}")
     done
 
-    for name in "${REMOVE_MARKETPLACES[@]}"; do
+    for name in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
         ! isMarketplaceKnown "${name}" || problems+=("걷어낼 마켓플레이스가 남았다: ${name}")
     done
 
@@ -1730,6 +2129,7 @@ applyHarness() {
     registerMarketplace "${REF}"
     registerDeclaredMarketplaces || die "settings 에 적힌 마켓플레이스를 등록하지 못했습니다 — 남길 플러그인을 깔 수 없어 멈춥니다 (아직 걷어내기 전)"
     ensurePlugins die "${KEEP_PLUGINS[@]}"
+    restoreMachinePlugins
     restorePluginData
     ensureSafetyNetPolicy
 
@@ -1807,6 +2207,25 @@ archiveHas() {
     tar -tzf "${ARCHIVE}" "$1" >/dev/null 2>&1
 }
 
+# make sync 가 링크로 바꾸거나 덮어쓴 실파일 · 실폴더 · plist (archive 의 sync-real.txt) 를 되살린다 — rollback 의 make sync 뒤에 (그 전이면 다시 링크로 바뀐다).
+# plist 는 놓은 뒤 다시 건다
+restoreSyncTargets() {
+    local path label
+
+    archiveHas "./sync-real.txt" || return 0
+
+    while IFS= read -r path; do
+        [[ -n "${path}" ]] || continue
+        archiveHas "${path#/}" || continue
+        [[ ! -e "${path}" && ! -L "${path}" ]] || removePath "${path}"
+        run tar -xzf "${ARCHIVE}" -C / "${path#/}"
+        [[ "${path}" == */Library/LaunchAgents/*.plist ]] || continue
+        label=$(basename "${path}" .plist)
+        run launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
+        run launchctl bootstrap "gui/$(id -u)" "${path}" || warn "${label} 을 다시 걸지 못했다 — launchctl bootstrap gui/$(id -u) ${path}"
+    done < <(readArchiveFile "./sync-real.txt")
+}
+
 # 걷어낸 마켓플레이스 중 되돌린 옛 settings 에 선언이 없는 것을 archive 의 known_marketplaces.json 출처로 다시 등록한다
 # (선언된 것은 registerDeclaredMarketplaces 가 선언 기준으로 등록한다 — 선언과 등록의 출처가 다르면 마켓플레이스가 목록에서 빠진다)
 restoreMarketplaces() {
@@ -1817,7 +2236,7 @@ restoreMarketplaces() {
 
     guardSettings
 
-    for name in "${REMOVE_MARKETPLACES[@]}"; do
+    for name in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
         isMarketplaceKnown "${name}" && continue
         isMarketplaceDeclared "${name}" && continue
         source=$(jq -r --arg name "${name}" '
@@ -1965,8 +2384,9 @@ rollbackHarness() {
     restoreFiles
 
     # make sync 를 먼저 — 옛 플러그인 하나가 실패해도 옛 링크 · 예약 작업은 돌아오게. 설치 실패는 경고로 넘긴다
-    step "5/6 make sync · 옛 플러그인"
+    step "5/6 make sync · 옛 플러그인 · make sync 가 바꾼 실파일"
     runMakeSync
+    restoreSyncTargets
 
     while IFS= read -r line; do
         [[ -n "${line}" ]] && plugins+=("${line}")
@@ -2036,12 +2456,14 @@ sliceOutput() {
     awk -v start="$2" -v stop="$3" 'on && stop != "" && $0 ~ stop { exit } on { print } $0 ~ start { on = 1 }' "$1"
 }
 
-# 사전 점검의 경고 수 안내 (없으면 빈 값)
+# 사전 점검의 경고 · 이 장비에만 있는 것 수 안내 (없으면 빈 값)
 cautionNote() {
-    local count
+    local cautions locals
 
-    count=$(sed -n 's/^  경고 \([0-9][0-9]*\)건 — 계속할 수 있음:$/\1/p' "${GO_PREFLIGHT}" | head -1)
-    [[ -z "${count}" ]] || printf ' (경고 %s건은 위에)' "${count}"
+    cautions=$(sed -n 's/^  경고 \([0-9][0-9]*\)건 — 계속할 수 있음:$/\1/p' "${GO_PREFLIGHT}" | head -1)
+    locals=$(sed -n 's/^  이 장비에만 있는 것 \([0-9][0-9]*\)건 — .*/\1/p' "${GO_PREFLIGHT}" | head -1)
+    [[ -n "${cautions}${locals}" ]] || return 0
+    printf ' (위에 %s%s%s)' "${cautions:+경고 ${cautions}건}" "${cautions:+${locals:+ · }}" "${locals:+이 장비에만 있는 것 ${locals}건}"
 }
 
 # dotfiles 와 개인 마켓플레이스 사본의 지금 커밋

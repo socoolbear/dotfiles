@@ -25,6 +25,7 @@
   - 만들기: `mkdir -p ~/.config/claude` 후 JSON 작성. `--settings` 는 명령줄 설정이라 사용자·프로젝트 설정보다 우선하고, `enabledPlugins` 는 키 단위로 덮인다 (2.1.310 시험)
   - 회사 장비 예: `{"enabledPlugins": {"datadog@claude-plugins-official": true}}` — datadog 은 공용 목록에 넣지 않고 쓰는 장비에서만 켠다 (2026-10-25 사용자 결정). `/plugin` 으로 켜면 공용 `settings.json` (심링크) 이 바뀌므로 machine.json 으로만 켠다
   - `claude` 를 직접 띄우거나 IDE 에서 띄우면 적용되지 않는다. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않으므로 쓰지 않는다 (2.1.310 시험)
+  - 하네스 reset 기간: `scripts/harness-reset.sh apply` 는 여기서 켠 플러그인 (`enabledPlugins` 가 `true`) 과 선언한 마켓플레이스 (`extraKnownMarketplaces`, 켠 플러그인의 마켓플레이스 포함) 를 지울 목록에서 뺀다 — 이 장비에만 둘 플러그인은 여기 적는다. datadog 처럼 지울 목록과 겹치면 여기가 이긴다. MCP · 스킬 · 경로는 여기로 지키지 못한다 (`docs/setup.md` 「Claude」 의 다른 장비 절차)
 
 ## 파괴적 명령 가드 — cc-safety-net 시험 (2026-11-21 ~ 11-28)
 - 권한 확인 없이 뜨는 세션에서 `rm -rf` · `git reset --hard` · force push · `git clean -f` · `git branch -D` · `git checkout --` · `find -delete` · `curl | bash` 를 PreToolUse 훅으로 막는다. 플러그인 `cc-safety-net@cc-marketplace` (kenryu42/cc-marketplace, 검토한 판에 머물게 `autoUpdate: false` — 검토한 판은 v2.8.1 · v2.9.1 · v2.9.2. 먼저 깐 장비는 2.8.1 에 머물고, 2026-12-07 ~ 08 에 새로 등록한 장비는 2.9.1, 12-08 뒤에 새로 등록한 장비는 2.9.2 가 깔린다). 임시 폴더 아래 `rm -rf`, `--force-with-lease`, `git worktree remove` (--force 없이) 는 통과한다

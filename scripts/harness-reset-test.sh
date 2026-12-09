@@ -22,6 +22,7 @@
 #     (설치 기록 · 링크 · plist 의 절대 경로가 그대로 맞는다)
 #   - 지우는 것은 표식 파일이 있는 시험 루트 아래뿐. 강제로 끊겨도 모든 상태가 시험 루트 안에 있다
 #   - 시작과 끝에 실제 장비 지문 (읽기 전용 명령만) 을 떠서 비교한다
+#   - 상태 지문은 백업 폴더를 뺀다 — apply 가 실행마다 archive 를 새로 만든다 (archive 는 따로 확인)
 #
 # shellcheck disable=SC2329,SC2088 # 시나리오 · 확인 함수는 이름으로 부른다 · 따옴표 안 ~ 는 결과 표에 쓰는 글
 
@@ -110,7 +111,7 @@ parseArgs() {
                 shift
                 ;;
             --only)
-                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-6]|G[1-4])$ ]] || { usage >&2; exit 2; }
+                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-7]|G[1-4])$ ]] || { usage >&2; exit 2; }
                 ONLY=$2
                 shift
                 ;;
@@ -566,7 +567,7 @@ find . \( -path ./.dotfiles/.git -o -path ./code/workspace/.git -o -path ./.clau
     -o -path ./.claude/telemetry -o -path ./.claude/session-env -o -path ./.claude/file-history \
     -o -path ./.claude/backups -o -path ./.claude/cache -o -path ./.local/state/harness-reset \
     -o -path ./.oh-my-zsh -o -path ./.config/tmux/.tmux -o -path ./.cache \
-    -o -path './.claude/.claude.json*' -o -path ./Library/Caches \) -prune -o -print \
+    -o -path './.claude/.claude.json*' -o -path ./Library/Caches -o -path ./backup_dotfiles \) -prune -o -print \
     | LC_ALL=C sort | while IFS= read -r path; do
         if [[ -L "${path}" ]]; then
             printf 'L %s -> %s\n' "${path}" "$(readlink "${path}")"
@@ -575,7 +576,7 @@ find . \( -path ./.dotfiles/.git -o -path ./code/workspace/.git -o -path ./.clau
             continue
         else
             case "${path}" in
-                ./backup_dotfiles/* | ./.claude/.claude.json* | ./.claude/plugins/*.json | *.log | *cache* | ./.local/state/dotfiles-update/*)
+                ./.claude/.claude.json* | ./.claude/plugins/*.json | *.log | *cache* | ./.local/state/dotfiles-update/*)
                     printf 'F %s\n' "${path}"
                     ;;
                 *)
@@ -1943,6 +1944,112 @@ scenarioM6() {
     checkMerged
 }
 
+# 장비별 차이 장비 — 옛 밑바탕 (병합 뒤) 에 이 장비에만 있는 것을 더한다: machine.json 이 켠 걷어낼 플러그인 · 규칙 · settings.local.json ·
+# 실파일 ~/.vimrc · 실폴더 ~/.config/ghostty · 손으로 고친 plist · (따로) dotfiles 로컬 커밋
+archiveCountIs() {
+    local archives=("${W}"/home/backup_dotfiles/harness-*-testhost.tar.gz)
+    local count=0
+
+    [[ -f "${archives[0]}" ]] && count=${#archives[@]}
+    CHECK_DETAIL="${count}개"
+    [[ "${count}" == "$1" ]]
+}
+
+# 인자: 경로, 들어 있어야 할 글 — 링크가 아닌 실파일이고 그 글이 있는가
+isRealFileWith() {
+    [[ -f "$1" && ! -L "$1" ]] && grep -qF "$2" "$1"
+}
+
+scenarioM7() {
+    local home="${W}/home"
+    local fp="${LOGS}/M7"
+    local kept="ralph-loop@claude-plugins-official"
+    local label="com.socoolbear.brew-scheduled-update"
+    local plist="${W}/home/Library/LaunchAgents/com.socoolbear.brew-scheduled-update.plist"
+    local content id
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    hasUserInstall "${kept}" || record note "밑바탕에 ${kept} 가 사용자 범위로 없다 — 지킴 확인이 뜻이 없다"
+
+    printf '{"enabledPlugins": {"%s": true, "%s": true}}\n' "${kept}" "${PROJECT_ONLY_PLUGIN}" >"${home}/.config/claude/machine.json"
+    mkdir -p "${home}/.claude/rules/mine"
+    echo "# 이 장비 규칙" >"${home}/.claude/rules/mine/local.md"
+    echo '{}' >"${home}/.claude/settings.local.json"
+    rm -f "${home}/.vimrc"
+    echo '" 이 장비 vimrc' >"${home}/.vimrc"
+    rm -rf "${home}/.config/ghostty"
+    mkdir -p "${home}/.config/ghostty"
+    echo "font-size = 15" >"${home}/.config/ghostty/config"
+    content=$(cat "${plist}")
+    rm -f "${plist}"
+    printf '%s\n<!-- 손으로 고침 -->\n' "${content}" >"${plist}"
+    # 회사 workspace 의 원격을 받아 둔다 — 같은 이름 스킬 (team-deploy) 을 사전 점검이 원격 기본 브랜치에서 본다
+    sbGit -C "${home}/code/workspace" fetch -q origin
+    fetchScript master
+
+    sbGit -C "${home}/.dotfiles" -c user.name=harness-test -c user.email=harness-test@example.invalid -c commit.gpgsign=false \
+        commit -q --allow-empty -m "이 장비 로컬 커밋"
+    runApply dry-run-local-commit "" --dry-run
+    checkRc "dotfiles 로컬 커밋 → 사전 점검이 막음" 1
+    check "막은 이유: 원격에 없는 로컬 커밋" grep -qF "원격에 없는 로컬 커밋이 1개" "${LAST_LOG}"
+    sbGit -C "${home}/.dotfiles" reset -q --soft HEAD~1
+
+    stateFp "${fp}.before"
+    runApply dry-run "" --dry-run
+    checkRc "dry-run" 0
+    stateFp "${fp}.after-dry"
+    checkSameFp "dry-run 이 지문을 안 바꿈" "${fp}.before" "${fp}.after-dry"
+    check "[그대로 둠] machine.json 이 지킨 걷어낼 플러그인" grep -qF "[그대로 둠] 플러그인 ${kept} — machine.json 이 켜서 지킴" "${LAST_LOG}"
+    check "[그대로 둠] 목록 밖 MCP" grep -qF "[그대로 둠] 사용자 범위 MCP keep-me" "${LAST_LOG}"
+    check "[그대로 둠] 규칙" grep -qF "[그대로 둠] 규칙 ~/.claude/rules/mine" "${LAST_LOG}"
+    check "[그대로 둠] 사용자 스킬" grep -qF "[그대로 둠] 사용자 skills my-own" "${LAST_LOG}"
+    check "[그대로 둠] settings.local.json" grep -qF "settings.local.json (Claude Code 가" "${LAST_LOG}"
+    check "[딸려 지워짐] 내용이 다른 같은 이름 스킬" grep -qF "[딸려 지워짐] 사용자 스킬 team-deploy" "${LAST_LOG}"
+    check "[make sync] 실파일" grep -qF "[make sync] ~/.vimrc: 실파일" "${LAST_LOG}"
+    check "[make sync] 실폴더" grep -qF "[make sync] ~/.config/ghostty: 실폴더" "${LAST_LOG}"
+    check "[make sync] 고친 plist" grep -qF "[make sync] ~/Library/LaunchAgents/${label}.plist: dotfiles 의 틀로 만든 것과 다르다" "${LAST_LOG}"
+    check "[settings] 키 차이" grep -qF "[settings] enabledPlugins (지금 → 맞출 것)" "${LAST_LOG}"
+    check "Claude Code 가 스스로 등록하는 마켓플레이스는 목록 밖으로 알리지 않음" bash -c '! grep -qF "마켓플레이스 claude-plugins-official (표준 목록 밖)" "$1"' bash "${LAST_LOG}"
+    check "지킨 플러그인의 마켓플레이스는 machine.json 이 지킨다고 알림" grep -qF "[그대로 둠] 마켓플레이스 claude-plugins-official — machine.json 이 지킴" "${LAST_LOG}"
+    check "틀만 바뀐 plist 는 알리지 않음 (mcp-secret-sweep)" bash -c '! grep -qF "com.socoolbear.mcp-secret-sweep.plist: dotfiles" "$1"' bash "${LAST_LOG}"
+    check "settings 차이에 값은 없음 (env 값)" bash -c '! grep -E "^ +\[settings\].*=" "$1"' bash "${LAST_LOG}"
+    check "dry-run 의 백업 목록에 실파일" grep -qF "${home}/.vimrc" "${LAST_LOG}"
+
+    runApply apply ""
+    checkRc "apply (장비별 차이 장비)" 0
+    noteKnownDefects
+    checkCommon ""
+    check "machine.json 이 지킨 플러그인 남음" hasUserInstall "${kept}"
+
+    for id in "${REMOVE_PLUGINS[@]}"; do
+        [[ "${id}" != "${kept}" && "${id}" != "${PROJECT_ONLY_PLUGIN}" ]] || continue
+        check "걷어낸 플러그인 (사용자 범위): ${id}" bash -c '! jq -e --arg id "$1" "[.plugins[\$id][]? | select(.scope == \"user\")] | length > 0" "$2"' bash "${id}" "$(installedFile)"
+    done
+
+    check "목록 밖 MCP 그대로" isMcpPresent keep-me
+    check "규칙 그대로" test -f "${home}/.claude/rules/mine/local.md"
+    check "settings.local.json 그대로" test -f "${home}/.claude/settings.local.json"
+    check "~/.vimrc → dotfiles" linkIs "${home}/.vimrc" "${home}/.dotfiles/vim/vimrc"
+    check "archive 에 실파일 ~/.vimrc" archiveHasMember "${home#/}/.vimrc"
+    check "archive 에 실폴더 ghostty 파일" archiveHasMember "${home#/}/.config/ghostty/config"
+    check "archive 에 고친 plist" archiveHasMember "${plist#/}"
+    check "archive 하나" archiveCountIs 1
+
+    runApply apply-again ""
+    checkRc "다시 apply" 0
+    check "다시 돌려도 백업을 새로 (archive 둘)" archiveCountIs 2
+    check "되돌리기 안내는 가장 오래된 archive" bash -c 'grep -qF "옛 하네스로 되돌릴 archive (가장 오래된 것): $2" "$1"' bash "${LAST_LOG}" "$(archivePath)"
+
+    runRollback rollback
+    checkRc "rollback (가장 오래된 archive)" 0
+    check "실파일 ~/.vimrc 되살아남" isRealFileWith "${home}/.vimrc" "이 장비 vimrc"
+    check "실폴더 ghostty 되살아남" isRealFileWith "${home}/.config/ghostty/config" "font-size = 15"
+    check "ghostty 가 링크가 아님" bash -c '[[ ! -L "$1" ]]' bash "${home}/.config/ghostty"
+    check "고친 plist 되살아남" isRealFileWith "${plist}" "손으로 고침"
+    check "가짜 launchctl 에 예약 작업 모두 등록" launchdAllLoaded
+}
+
 #--------------------------------------------------------------------------
 # 시나리오 — 묶음 G (병합 뒤 한 줄 진입점 go — curl … | bash -s go 를 파이프로 흉내)
 #--------------------------------------------------------------------------
@@ -2077,6 +2184,7 @@ scenarioG3() {
     check "요약: 적용 뒤 점검 절" reportHas "## 적용 뒤 점검"
     check "요약: 장비 점검 결과 줄" reportHas "장비 점검:"
     check "요약: 사람이 볼 항목 절" reportHas "## 사람이 볼 항목"
+    check "요약: 이 장비에만 있는 것 (keep-me MCP)" reportHas "[그대로 둠] 사용자 범위 MCP keep-me"
     checkGoReported "적용"
     stateFp "${LOGS}/g3-after.fp"
     saveSnap g3-after
@@ -2158,9 +2266,9 @@ scenariosOf() {
     case "$1" in
         N) echo "N0 N1 N2 N3 N4" ;;
         O) echo "O1 O2 O3 O4 O5 O6" ;;
-        M) echo "M1 M2 M3 M4 M5 M6" ;;
+        M) echo "M1 M2 M3 M4 M5 M6 M7" ;;
         G) echo "G1 G2 G3 G4" ;;
-        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 G1 G2 G3 G4" ;;
+        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 M7 G1 G2 G3 G4" ;;
     esac
 }
 

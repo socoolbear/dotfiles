@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # harness-reset.sh 격리 시험 틀 — 이 장비의 실제 설정을 건드리지 않고 apply · rollback 을 처음부터 끝까지 돌려 본다.
-# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go).
+# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go — 묻는 go · go --check · go --apply).
 # 모든 묶음이 병합 흉내 (bare 원격의 master · main ← 시험할 판) 위에서 --ref 없이 돈다 — settings 에 개인 마켓플레이스 ref 가 없어
 # 병합 전 경로 (--ref harness-reset) 는 Claude Code 가 등록을 거부한다. M1 만 그 경로로 적용했던 장비 (ref 흉내) 에서 시작한다
 #
@@ -2122,15 +2122,16 @@ scenarioM7() {
 }
 
 #--------------------------------------------------------------------------
-# 시나리오 — 묶음 G (병합 뒤 한 줄 진입점 go — curl … | bash -s go 를 파이프로 흉내)
+# 시나리오 — 묶음 G (병합 뒤 한 줄 진입점 go — curl … | bash -s go [--check | --apply] 를 파이프로 흉내)
 #--------------------------------------------------------------------------
 
-# 인자: 단계 이름, 대답 파일 내용 ("-" = 대답 파일 없음, 터미널이 아닌 셸) — 꺼낸 스크립트를 파이프로 bash -s go 에 넣는다.
+# 인자: 단계 이름, 대답 파일 내용 ("-" = 대답 파일 없음, 터미널이 아닌 셸), go 의 선택지... — 꺼낸 스크립트를 파이프로 bash -s go 에 넣는다.
 # 대답은 터미널 대신 HARNESS_RESET_TTY 파일에서. rc 는 LAST_RC, 출력은 LAST_LOG
 runGo() {
     local step=$1
     local answer=$2
     local tty="${W}/tmp/answer"
+    shift 2
 
     if [[ "${answer}" == "-" ]]; then
         tty="${W}/tmp/no-tty"
@@ -2141,7 +2142,7 @@ runGo() {
 
     LAST_LOG="${LOGS}/${SC}-${step}.log"
     set +e
-    inSandbox ${HR_EXTRA[@]+"${HR_EXTRA[@]}"} HARNESS_RESET_TTY="${tty}" /bin/bash -c 'cd "${HOME}" && cat "$0" | /bin/bash -s go' "${W}/tmp/hr.sh" \
+    inSandbox ${HR_EXTRA[@]+"${HR_EXTRA[@]}"} HARNESS_RESET_TTY="${tty}" /bin/bash -c 'cd "${HOME}" && cat "$0" | /bin/bash -s go "$@"' "${W}/tmp/hr.sh" "$@" \
         </dev/null >"${LAST_LOG}" 2>&1
     LAST_RC=$?
     set -e
@@ -2168,6 +2169,16 @@ reportHas() {
     report=$(reportFiles | tail -1)
     [[ -n "${report}" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
     grep -qF -- "$1" "${report}"
+}
+
+# 출력이 마지막 결과 요약 파일의 전문으로 끝나는가 (go --check · --apply 가 표준출력에 낸다)
+logEndsWithReport() {
+    local report lines
+
+    report=$(reportFiles | tail -1)
+    [[ -n "${report}" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
+    lines=$(wc -l <"${report}" | tr -d ' ')
+    tail -n "${lines}" "${LAST_LOG}" | cmp -s - "${report}"
 }
 
 pbcopyCalled() {
@@ -2227,6 +2238,7 @@ scenarioG2() {
     check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
     check "요약: 거절" reportHas "- 결과: 거절"
     check "요약: 사전 점검 절" reportHas "## 사전 점검"
+    check "선택지 없으면 요약 전문을 출력하지 않음" bash -c '! grep -qF "# 하네스 적용 결과" "$1"' bash "${LAST_LOG}"
     checkGoReported "거절"
 
     : >"${W}/calls.log"
@@ -2273,6 +2285,65 @@ scenarioG4() {
     check "요약 파일 둘 (G3 · G4)" reportCountIs 2
     check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
     checkGoReported "다시"
+}
+
+scenarioG5() {
+    local fp="${LOGS}/G5"
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    stateFp "${fp}.before"
+    runGo go-check - --check
+    checkRc "go --check (터미널 없이) — 사전 점검까지만" 0
+    stateFp "${fp}.after"
+    checkSameFp "지문 그대로 (점검만)" "${fp}.before" "${fp}.after"
+    check "묻지 않음" bash -c '! grep -qF "적용할까요" "$1"' bash "${LAST_LOG}"
+    check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
+    check "요약: 점검만" reportHas "- 결과: 점검만"
+    check "요약: 다음 할 일에 go --apply" reportHas "bash -s go --apply"
+    check "요약: 사전 점검 절" reportHas "## 사전 점검"
+    check "출력 끝에 요약 전문" logEndsWithReport
+    checkGoReported "점검만"
+}
+
+scenarioG6() {
+    local fp="${LOGS}/G6"
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    echo "미커밋 파일" >"${W}/home/.dotfiles/untracked-test.txt"
+    stateFp "${fp}.before"
+    runGo go-apply-blocked - --apply
+    checkRc "go --apply — 사전 점검이 막음 (dotfiles 에 미추적 파일)" 1
+    stateFp "${fp}.after"
+    checkSameFp "지문 그대로 (막힘)" "${fp}.before" "${fp}.after"
+    check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
+    check "요약: 막힘" reportHas "- 결과: 막힘"
+    check "요약: 사전 점검의 막은 이유" reportHas "미커밋 · 미추적 변경"
+    check "출력 끝에 요약 전문" logEndsWithReport
+    checkGoReported "막힘"
+}
+
+scenarioG7() {
+    ensureSnap old-merged
+    restoreSnap old-merged
+    fetchScript master
+    runGo go-apply-flag - --apply
+    checkRc "go --apply (터미널 없이) — 옛 장비에 병합 뒤 기본 브랜치로 적용" 0
+    noteKnownDefects
+    checkCommon ""
+    checkMerged
+    checkRemoved
+    check "묻지 않음" bash -c '! grep -qF "적용할까요" "$1"' bash "${LAST_LOG}"
+    check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
+    check "요약: 적용 뒤 점검 절" reportHas "## 적용 뒤 점검"
+    check "출력 끝에 요약 전문" logEndsWithReport
+    checkGoReported "적용"
+    stateFp "${LOGS}/g7-after.fp"
+    [[ ! -f "${LOGS}/g3-after.fp" ]] \
+        || checkSameFp "G3 (터미널에서 y) 뒤 지문과 같음" "${LOGS}/g3-after.fp" "${LOGS}/g7-after.fp"
 }
 
 #--------------------------------------------------------------------------
@@ -2339,8 +2410,8 @@ scenariosOf() {
         N) echo "N0 N1 N2 N3 N4" ;;
         O) echo "O1 O2 O3 O4 O5 O6" ;;
         M) echo "M1 M2 M3 M4 M5 M6 M7" ;;
-        G) echo "G1 G2 G3 G4" ;;
-        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 M7 G1 G2 G3 G4" ;;
+        G) echo "G1 G2 G3 G4 G5 G6 G7" ;;
+        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 M7 G1 G2 G3 G4 G5 G6 G7" ;;
     esac
 }
 

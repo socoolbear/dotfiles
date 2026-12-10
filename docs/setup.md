@@ -136,14 +136,15 @@ mise trust ~/.dotfiles/mise/config.toml
   ```
 
 - Claude Code 에서는 세션에 시키지 않고 사용자가 프롬프트에 `!` 를 붙여 칩니다 — 세션의 Bash 도구로 치면 안전 훅 (cc-safety-net `analysis.dynamic-shell-source`) 이 내려받은 스크립트 실행을 막습니다 (파이프 · 파일로 받아 실행 모두). `!` 로 친 출력은 대화에 그대로 들어오므로 끝의 요약을 세션이 바로 읽습니다
-- 두 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → `--check` 는 여기서 멈춤 · `--apply` 는 경고가 있어도 묻지 않고 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣고, 끝에 표준출력으로도 냄 — 메인 세션에 그대로 붙여 넣습니다
+- 두 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → `--check` 는 여기서 멈춤 · `--apply` 는 경고가 있어도 묻지 않고 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 (적용하지 않았으면 대상 커밋 줄에 이 장비의 지금 커밋) · 지울 것 · 사전 점검 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣고, 끝에 표준출력으로도 냄 — 메인 세션에 그대로 붙여 넣습니다
 - 선택지 없이 `bash -s go` 로 치면 터미널에서 사전 점검 뒤 "적용할까요? [y/N]" 을 한 번 묻습니다 (경고도 이 질문 하나로)
+- 결과 요약 맨 앞의 「지울 것 — 이 장비에 실제로 있는 것」 은 지울 목록 가운데 이 장비에 지금 있는 것 (지킨 것은 뺌) 을 종류별 (플러그인 · 마켓플레이스 · MCP · 스킬 · 경로) 로, `~/.config/claude/harness-keep` 에 그대로 적을 수 있는 이름으로 보입니다 (없으면 "없음")
 - 장비마다 업무가 달라 하네스 세부 (그 장비에만 깐 플러그인 · 손으로 넣은 설정 · 개인 규칙 · 스킬) 가 다를 수 있어, 사전 점검이 「이 장비에만 있는 것」 을 알립니다 — 그대로 둠 (목록 밖 플러그인 · 마켓플레이스 · MCP · `rules/` 의 workstyle 밖 파일 · 사용자 스킬 · 에이전트 · 명령 · `settings.local.json`) · 딸려 지워짐 (지울 마켓플레이스에서 깐 목록 밖 플러그인 · 회사 workspace 와 이름만 같은 스킬 등) · `make sync` 가 바꿀 것 (링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 손으로 고친 plist) · settings 키 차이 (값은 쓰지 않음) · 앞선 저장소. dotfiles 에 원격에 없는 로컬 커밋이 있으면 막습니다
 - 다른 장비 절차
   1. `go --check` 를 쳐서 점검 요약을 봅니다 — 아무것도 바꾸지 않습니다
-  2. 요약 (출력 끝 · 클립보드) 을 메인 세션에 붙여 넣고 「이 장비에만 있는 것」 의 항목마다 정합니다: 표준에 넣음 (dotfiles · cc-marketplace 에 커밋) / 이 장비에만 지킴 (`~/.config/claude/machine.json` 의 `enabledPlugins` 에 `true` 로 · `extraKnownMarketplaces` 에 선언 — 지울 목록과 겹쳐도 지우지 않습니다) / 버림
+  2. 요약 (출력 끝 · 클립보드) 을 메인 세션에 붙여 넣으면 「지울 것」 · 「이 장비에만 있는 것」 의 항목마다 정합니다: 남길 것은 `~/.config/claude/harness-keep` (모든 종류) 또는 `~/.config/claude/machine.json` (플러그인 · 마켓플레이스 — `enabledPlugins` 에 `true` 로 · `extraKnownMarketplaces` 에 선언) 에 적음 / 표준에 넣을 것은 repo (dotfiles · cc-marketplace) 에 커밋 / 버릴 것은 그대로 둠
   3. 괜찮으면 `go --apply`
-- machine.json 으로 지키는 것은 플러그인 · 마켓플레이스뿐입니다. 지울 목록의 MCP · 경로 · 회사 workspace 와 이름이 같은 스킬은 지키지 못하니, 남길 것이면 표준 목록 (`harness-reset.sh` 의 `REMOVE_*`) 을 고치거나 적용 뒤 백업에서 되살립니다
+- `~/.config/claude/harness-keep` 은 이 스크립트만 읽는 장비 로컬 지킬 목록입니다 (Claude Code 는 읽지 않음). 한 줄에 이름 하나 (`#` 뒤는 주석, 빈 줄 · 앞뒤 공백 무시) 를 「지울 것」 에 나온 꼴 그대로 적으면 모든 지울 목록 (플러그인 · 마켓플레이스 · MCP · 스킬 · 경로 · 링크) 에서 빠집니다 — 플러그인은 `이름@마켓플레이스` (그 마켓플레이스도 함께 지킴), 경로는 `~/…`, 스킬은 이름. 마켓플레이스만 적으면 지울 목록에 적힌 그 마켓플레이스의 플러그인은 따로 적어야 남습니다. 파일이 없으면 지키는 것 없이 갑니다. machine.json 의 지킴은 그대로 돕니다
 - 백업 (`~/backup_dotfiles/harness-<날짜>-<시각>-<장비>.tar.gz`) 은 실행마다 새로 만들고 `make sync` 가 링크로 바꾸거나 덮어쓸 실파일 · 실폴더 · plist 도 담습니다. 옛 하네스로 되돌릴 때는 가장 오래된 archive 를 씁니다 (실패 때 안내에 나옴)
 - 다시 쳐도 남은 것만 하고 (할 일이 없으면 점검만), 실패하면 원인을 고친 뒤 `go --apply` 를 다시 칩니다. 단계를 따로 돌리려면 `bash ~/.dotfiles/scripts/harness-reset.sh apply [--dry-run] [--yes]` · `rollback <archive>` (`--help`)
 - taskspace 워크스페이스 (`~/code/personal` · 회사 workspace 와 그 아래) 는 점검만 하고 반영은 하지 않습니다 — 반영이 남았다고 나오면 그 워크스페이스에서 세션을 열어 taskspace upgrade

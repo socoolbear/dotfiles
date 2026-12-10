@@ -35,11 +35,17 @@
 #   9 잠금 풀고 사람이 볼 항목
 #
 # 이 장비에만 있는 것 — 장비마다 업무가 달라 플러그인 · 손으로 넣은 설정 · 규칙 · 스킬이 다를 수 있다. 사전 점검이 알리기만 한다:
-#   [그대로 둠] 목록 밖 플러그인 · 마켓플레이스 · MCP · rules/ 의 workstyle 밖 · 사용자 스킬 · 에이전트 · 명령 · settings.local.json
+#   [그대로 둠] 목록 밖 플러그인 · 마켓플레이스 · MCP · rules/ 의 workstyle 밖 · 사용자 스킬 · 에이전트 · 명령 · settings.local.json · 지킨 것
 #   [딸려 지워짐] 지울 마켓플레이스의 목록 밖 플러그인 · 개인 마켓플레이스를 다시 등록하며 빠지는 플러그인 · 회사 workspace 와 이름만 같은 스킬 · 옛 규칙 사본에서 고친 파일
 #   [make sync] 링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 새 틀과 다른 plist   [settings] 지금과 맞출 settings 의 키 차이 (값은 쓰지 않음)   [git] 앞선 · 갈라진 저장소
-# 지키기: ~/.config/claude/machine.json (cc · cct 가 --settings 로 싣는 장비별 설정) 의 enabledPlugins 에서 켠 플러그인과
-#   extraKnownMarketplaces 에 선언한 마켓플레이스는 지울 목록에서 뺀다 (지킨 플러그인의 마켓플레이스도). datadog 처럼 지울 목록과 겹치면 machine.json 이 이긴다
+# 지울 것 — 지울 목록 가운데 이 장비에 지금 있는 것을 사전 점검 뒤에 따로 낸다 (go 의 결과 요약은 맨 앞에 담는다). 이름은 아래 harness-keep 에 그대로 적을 수 있는 꼴
+# 지키기 — 지울 목록에 있어도 이 장비에서는 남길 것:
+#   ~/.config/claude/harness-keep (이 스크립트만 읽는다, Claude Code 는 읽지 않음) — 한 줄에 이름 하나 (# 뒤는 주석, 빈 줄 · 앞뒤 공백 무시).
+#     모든 지울 목록 (플러그인 · 마켓플레이스 · MCP · 경로 · 링크 · 회사 workspace 와 이름이 같아 지우는 스킬) 에서 뺀다. 각 목록에 적힌 꼴 그대로 맞춘다 —
+#     플러그인은 이름@마켓플레이스, 경로 · 링크는 ~/… 또는 절대 경로, 스킬은 이름 (또는 ~/.claude/skills/<이름>). 지킨 플러그인의 마켓플레이스도 지킨다
+#   ~/.config/claude/machine.json (cc · cct 가 --settings 로 싣는 장비별 설정) 의 enabledPlugins 에서 켠 플러그인과
+#     extraKnownMarketplaces 에 선언한 마켓플레이스는 지울 목록에서 뺀다 (지킨 플러그인의 마켓플레이스도). datadog 처럼 지울 목록과 겹치면 machine.json 이 이긴다
+#   마켓플레이스를 지켜도 지울 목록에 적힌 그 마켓플레이스의 플러그인은 따로 지켜야 남는다 (목록 밖 플러그인은 딸려 지워지지 않는다)
 # dotfiles 의 지금 커밋에 원격에 없는 로컬 커밋이 있으면 사전 점검이 막는다
 #
 # settings.json 지키기 — ~/.claude/settings.json 은 dotfiles 파일로 가는 링크인데 `claude plugin` 명령이 이 파일을 다시 쓴다
@@ -89,6 +95,8 @@ readonly TASKSPACES="${HARNESS_RESET_TASKSPACES:-${HOME}/code/personal}"
 readonly DOCTOR_DIR="${DOTFILES_DIR}/.claude/skills/dotfiles-doctor/scripts"
 # 장비별 Claude 설정 (dotfiles 밖, cc · cct 가 --settings 로 싣는다) — 여기서 켠 플러그인 · 선언한 마켓플레이스는 지울 목록에서 뺀다
 readonly MACHINE_SETTINGS="${PRIVATE_CONFIG_DIR}/machine.json"
+# 장비 로컬 지킬 목록 (이 스크립트만 읽는다) — 여기 적은 이름은 모든 지울 목록에서 뺀다
+readonly HARNESS_KEEP="${PRIVATE_CONFIG_DIR}/harness-keep"
 
 # 파괴적 명령 가드 — 정책 파일 형식은 검토한 판 기준 (claude/Readme.md). 판이 다르면 정책 파일을 만들지 않는다.
 # 검토한 판은 빈칸으로 나눠 적는다 — 먼저 깐 장비는 자동 갱신을 꺼 둬 옛 판에 머물고, 새로 등록하는 장비는 그때의 최신 판이 깔린다
@@ -214,10 +222,14 @@ POLICY_CREATED=""
 PREFLIGHT_REPORT=""
 WARNINGS=()
 TOP_ALERTS=()
-# machine.json 이 지킨 것 (지울 목록에서 뺌) · 그중 이미 깔린 플러그인 (개인 마켓플레이스를 다시 등록해 빠지면 다시 깐다)
+# machine.json 이 지킨 것 (지울 목록에서 뺌) · machine.json · harness-keep 이 지킨 것 중 이미 깔린 플러그인 (개인 마켓플레이스를 다시 등록해 빠지면 다시 깐다)
 MACHINE_KEEP_PLUGINS=()
 MACHINE_KEEP_MARKETPLACES=()
 MACHINE_KEEP_INSTALLED=()
+# harness-keep 에 적은 이름 (~ 는 홈으로 펼침) · 지킨 플러그인의 마켓플레이스 · 지울 경로 · 링크에서 뺀 경로
+HARNESS_KEEP_NAMES=()
+HARNESS_KEEP_MARKETPLACES=()
+HARNESS_KEPT_PATHS=()
 # make sync 가 링크로 바꾸거나 지우고 다시 거는 실파일 · 실폴더 · 새 틀과 다른 plist — 사전 점검이 찾고 백업이 담는다 (rollback 이 make sync 뒤 되살림)
 SYNC_REAL_PATHS=()
 
@@ -825,7 +837,7 @@ describeState() {
         fi
     done
 
-    for name in "${REMOVE_MCP[@]}"; do
+    for name in ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; do
         if isMcpPresent "${name}"; then
             servers=$((servers + 1))
         fi
@@ -877,10 +889,13 @@ blockLocalCommits() {
 
 #--------------------------------------------------------------------------
 # 1 사전 점검 — 이 장비에만 있는 것 (장비마다 업무가 달라 플러그인 · 손으로 넣은 설정 · 규칙 · 스킬이 다를 수 있다).
-# 알리기만 한다. 사람이 항목마다 표준에 넣을지 · machine.json 에 지킬 목록으로 둘지 · 버릴지 정한다
+# 알리기만 한다. 사람이 항목마다 표준에 넣을지 · harness-keep (모든 종류) · machine.json (플러그인 · 마켓플레이스) 에 지킬 것으로 둘지 · 버릴지 정한다
 #--------------------------------------------------------------------------
 
 PRE_LOCAL=()
+# 지울 것 — "종류<탭>이름" 한 줄씩. REMOVE_CHECKED 는 찾아 봤는가 (명령 · 저장소가 없어 못 봤으면 절을 내지 않는다)
+PRE_REMOVE=()
+REMOVE_CHECKED=""
 
 addLocal() {
     PRE_LOCAL+=("$*")
@@ -946,6 +961,101 @@ loadMachineKeep() {
     return 0
 }
 
+# 인자: 이름 — harness-keep 에 적었는가 (경로는 ~ 를 펼쳐 맞춘다)
+isKept() {
+    isListed "$1" ${HARNESS_KEEP_NAMES[@]+"${HARNESS_KEEP_NAMES[@]}"}
+}
+
+# 인자: 마켓플레이스 — harness-keep 에 적었거나 지킨 플러그인의 마켓플레이스인가
+isKeptMarketplace() {
+    isKept "$1" || isListed "$1" ${HARNESS_KEEP_MARKETPLACES[@]+"${HARNESS_KEEP_MARKETPLACES[@]}"}
+}
+
+# 인자: 스킬 폴더 — harness-keep 에 그 이름이나 경로를 적었는가
+isKeptSkill() {
+    isKept "$(basename "$1")" || isKept "$1"
+}
+
+# harness-keep 의 이름을 읽는다 — # 뒤 · 앞뒤 공백 · 빈 줄을 빼고, 앞의 ~ 를 홈으로 펼치고 끝의 / 를 뗀다
+readHarnessKeep() {
+    local line
+    local tilde="~"
+
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] || continue
+
+        if [[ "${line}" == "${tilde}" || "${line}" == "${tilde}/"* ]]; then
+            line="${HOME}${line#"${tilde}"}"
+        fi
+
+        if [[ "${line}" == */ && "${line}" != / ]]; then
+            line=${line%/}
+        fi
+
+        HARNESS_KEEP_NAMES+=("${line}")
+        [[ "${line}" != *@* ]] || HARNESS_KEEP_MARKETPLACES+=("${line##*@}")
+    done < <(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "${HARNESS_KEEP}")
+}
+
+# harness-keep 에 적은 이름을 모든 지울 목록에서 뺀다 (machine.json 과 같은 결 — 지킨 플러그인의 마켓플레이스도 지킨다).
+# 회사 workspace 와 이름이 같아 지우는 스킬은 목록이 아니라 지울 때 본다 (removeMovedSkills)
+loadHarnessKeep() {
+    local line kept=()
+
+    [[ -f "${HARNESS_KEEP}" ]] || return 0
+    readHarnessKeep
+
+    for line in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
+        isKept "${line}" || kept+=("${line}")
+    done
+
+    REMOVE_PLUGINS=(${kept[@]+"${kept[@]}"})
+    kept=()
+
+    for line in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
+        isKeptMarketplace "${line}" || kept+=("${line}")
+    done
+
+    REMOVE_MARKETPLACES=(${kept[@]+"${kept[@]}"})
+    kept=()
+
+    for line in ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; do
+        isKept "${line}" || kept+=("${line}")
+    done
+
+    REMOVE_MCP=(${kept[@]+"${kept[@]}"})
+    kept=()
+
+    for line in ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"}; do
+        if isKept "${line}"; then
+            HARNESS_KEPT_PATHS+=("${line}")
+        else
+            kept+=("${line}")
+        fi
+    done
+
+    REMOVE_PATHS=(${kept[@]+"${kept[@]}"})
+    kept=()
+
+    for line in ${REMOVE_LINKS[@]+"${REMOVE_LINKS[@]}"}; do
+        if isKept "${line%%|*}"; then
+            HARNESS_KEPT_PATHS+=("${line%%|*}")
+        else
+            kept+=("${line}")
+        fi
+    done
+
+    REMOVE_LINKS=(${kept[@]+"${kept[@]}"})
+
+    for line in ${HARNESS_KEEP_NAMES[@]+"${HARNESS_KEEP_NAMES[@]}"}; do
+        [[ "${line}" == *@* ]] || continue
+        isListed "${line}" ${MACHINE_KEEP_INSTALLED[@]+"${MACHINE_KEEP_INSTALLED[@]}"} && continue
+        isPluginInstalled "${line}" && MACHINE_KEEP_INSTALLED+=("${line}")
+    done
+
+    return 0
+}
+
 # 인자: 맞출 트리 안의 경로 — 그 파일 내용
 targetTreeFile() {
     git -C "${DOTFILES_DIR}" show "origin/${TARGET}:$1" 2>/dev/null
@@ -987,6 +1097,11 @@ findLocalPlugins() {
             continue
         fi
 
+        if isKept "${id}"; then
+            addLocal "[그대로 둠] 플러그인 ${id} — harness-keep 이 지킴${reRegister:+ (개인 마켓플레이스를 다시 등록해 빠지면 다시 깐다)}"
+            continue
+        fi
+
         isListed "${id}" "${KEEP_PLUGINS[@]}" ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"} && continue
 
         if isListed "${marketplace}" ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; then
@@ -1014,6 +1129,8 @@ findLocalMarketplacesAndMcp() {
 
             if isListed "${name}" ${MACHINE_KEEP_MARKETPLACES[@]+"${MACHINE_KEEP_MARKETPLACES[@]}"}; then
                 addLocal "[그대로 둠] 마켓플레이스 ${name} — machine.json 이 지킴"
+            elif isKeptMarketplace "${name}"; then
+                addLocal "[그대로 둠] 마켓플레이스 ${name} — harness-keep 이 지킴"
             elif [[ "${name}" != claude-plugins-official ]]; then
                 addLocal "[그대로 둠] 마켓플레이스 ${name} (표준 목록 밖)"
             fi
@@ -1024,7 +1141,12 @@ findLocalMarketplacesAndMcp() {
 
     while IFS= read -r name; do
         [[ -n "${name}" ]] || continue
-        isListed "${name}" "${REMOVE_MCP[@]}" || addLocal "[그대로 둠] 사용자 범위 MCP ${name}"
+
+        if isKept "${name}"; then
+            addLocal "[그대로 둠] 사용자 범위 MCP ${name} — harness-keep 이 지킴"
+        elif ! isListed "${name}" ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; then
+            addLocal "[그대로 둠] 사용자 범위 MCP ${name}"
+        fi
     done < <(jq -r '.mcpServers // {} | keys[]' "${CLAUDE_JSON}")
 }
 
@@ -1041,10 +1163,15 @@ findLocalClaudeFiles() {
     for kind in skills agents commands; do
         for entry in "${CLAUDE_DIR}/${kind}"/*; do
             [[ -e "${entry}" || -L "${entry}" ]] || continue
-            isListed "${entry}" "${REMOVE_PATHS[@]}" && continue
+            isListed "${entry}" ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"} ${HARNESS_KEPT_PATHS[@]+"${HARNESS_KEPT_PATHS[@]}"} && continue
             name=$(basename "${entry}")
 
             if [[ "${kind}" == skills && -d "${entry}" && ! -L "${entry}" ]] && isWorkspacePresent && workspaceSkill "${name}" >/dev/null; then
+                if isKeptSkill "${entry}"; then
+                    addLocal "[그대로 둠] 사용자 스킬 ${name} — harness-keep 이 지킴 (회사 workspace 에 같은 이름 스킬이 있어도 두었다)"
+                    continue
+                fi
+
                 cmp -s <(workspaceSkill "${name}") "${entry}/SKILL.md" \
                     || addLocal "[딸려 지워짐] 사용자 스킬 ${name} — 회사 workspace 의 같은 이름 스킬과 SKILL.md 가 달라도 지운다 (백업에만 남음)"
                 continue
@@ -1065,6 +1192,16 @@ findEditedOldRules() {
     [[ ! -L "${folder}" && -f "${folder}/.synced-copy" ]] || return 0
     edited=$(find "${folder}" -type f -newer "${folder}/.synced-copy" ! -name .synced-copy 2>/dev/null | sed "s|^${folder}/||" | head -5 | tr '\n' ' ')
     [[ -z "${edited}" ]] || addLocal "[딸려 지워짐] 옛 규칙 사본 $(shortPath "${folder}") — 사본 뒤에 고친 파일: ${edited}(백업에만 남음)"
+}
+
+# 지울 경로 · 링크 가운데 harness-keep 이 지켜 이 장비에 남는 것
+findKeptPaths() {
+    local path
+
+    for path in ${HARNESS_KEPT_PATHS[@]+"${HARNESS_KEPT_PATHS[@]}"}; do
+        [[ -e "${path}" || -L "${path}" ]] || continue
+        addLocal "[그대로 둠] 경로 $(shortPath "${path}") — harness-keep 이 지킴"
+    done
 }
 
 # 인자: Makefile 변수 이름 — 맞출 트리의 Makefile 에서 그 목록 (src:dst 한 줄씩)
@@ -1213,6 +1350,7 @@ preflightLocal() {
     findLocalMarketplacesAndMcp
     findLocalClaudeFiles
     findEditedOldRules
+    findKeptPaths
     findSyncChanges
     findSettingsChanges
     findGitChanges
@@ -1251,11 +1389,87 @@ printPreflight() {
         return 0
     fi
 
-    report "  이 장비에만 있는 것 ${#PRE_LOCAL[@]}건 — 항목마다 표준에 넣을지 · $(shortPath "${MACHINE_SETTINGS}") 에 지킬 것으로 둘지 · 버릴지 정한다:"
+    report "  이 장비에만 있는 것 ${#PRE_LOCAL[@]}건 — 항목마다 표준에 넣을지 · $(shortPath "${HARNESS_KEEP}") (모든 종류) · $(shortPath "${MACHINE_SETTINGS}") (플러그인 · 마켓플레이스) 에 지킬 것으로 둘지 · 버릴지 정한다:"
 
     for line in "${PRE_LOCAL[@]}"; do
         report "    ${line}"
     done
+}
+
+# 인자: 종류, 이름
+addRemovable() {
+    PRE_REMOVE+=("$1"$'\t'"$2")
+}
+
+# 지울 것 — 지울 목록 가운데 이 장비에 지금 있는 것 (harness-keep · machine.json 이 지킨 것은 이미 목록에서 빠졌다).
+# 이름은 harness-keep 에 그대로 적을 수 있는 꼴 (경로는 ~/…). 회사 workspace 와 이름이 같은 스킬은 7단계가 지운다
+findRemovable() {
+    local id name path entry
+
+    REMOVE_CHECKED=1
+
+    for id in ${REMOVE_PLUGINS[@]+"${REMOVE_PLUGINS[@]}"}; do
+        isPluginInstalled "${id}" || continue
+        addRemovable 플러그인 "${id}"
+    done
+
+    for name in ${REMOVE_MARKETPLACES[@]+"${REMOVE_MARKETPLACES[@]}"}; do
+        isMarketplaceKnown "${name}" || continue
+        addRemovable 마켓플레이스 "${name}"
+    done
+
+    for name in ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; do
+        isMcpPresent "${name}" || continue
+        addRemovable MCP "${name}"
+    done
+
+    if isWorkspacePresent; then
+        for path in "${CLAUDE_DIR}"/skills/*; do
+            [[ -d "${path}" && ! -L "${path}" ]] || continue
+            isListed "${path}" ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"} && continue
+            isKeptSkill "${path}" && continue
+            name=$(basename "${path}")
+            workspaceSkill "${name}" >/dev/null || continue
+            addRemovable 스킬 "${name}"
+        done
+    fi
+
+    for path in ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"}; do
+        [[ -e "${path}" || -L "${path}" ]] || continue
+        addRemovable 경로 "$(shortPath "${path}")"
+    done
+
+    for entry in ${REMOVE_LINKS[@]+"${REMOVE_LINKS[@]}"}; do
+        isExpectedLink "${entry}" || continue
+        addRemovable 경로 "$(shortPath "${entry%%|*}")"
+    done
+}
+
+# 지울 것 — 사전 점검 뒤에 따로 낸다. go 의 결과 요약은 이 절을 맨 앞에 담는다
+printRemovable() {
+    local kind line shown
+
+    [[ -n "${REMOVE_CHECKED}" ]] || return 0
+    report ""
+    report "== 지울 것 — 이 장비에 실제로 있는 것 (harness-keep · machine.json 이 지킨 것은 뺌)"
+
+    if (( ${#PRE_REMOVE[@]} == 0 )); then
+        report "  없음"
+        return 0
+    fi
+
+    for kind in 플러그인 마켓플레이스 MCP 스킬 경로; do
+        shown=""
+
+        for line in "${PRE_REMOVE[@]}"; do
+            [[ "${line%%$'\t'*}" == "${kind}" ]] || continue
+            [[ -n "${shown}" ]] || report "  ${kind}"
+            shown=1
+            report "    ${line#*$'\t'}"
+        done
+    done
+
+    report "  남기려면 $(shortPath "${HARNESS_KEEP}") 에 이름을 한 줄씩 적는다"
 }
 
 # 경고가 있고 표준입력이 터미널이며 --yes 가 없을 때만 한 번 묻는다. 터미널이 아니면 묻지 않고 진행하고 경고는 끝에 다시 낸다
@@ -1283,13 +1497,16 @@ preflightApply() {
     # git · jq · 저장소가 있어야 보는 것
     if [[ -z "$(missingTools)" ]] && isDotfilesRepo; then
         loadMachineKeep
+        loadHarnessKeep
         preflightRemotes
         preflightMachine
         preflightInfo
         [[ -z "${TARGET}" ]] || preflightLocal
+        findRemovable
     fi
 
     printPreflight
+    printRemovable
     (( ${#PRE_BLOCKS[@]} == 0 )) || die "사전 점검에서 ${#PRE_BLOCKS[@]}건이 막아 멈춥니다 — 아무것도 바꾸지 않았습니다"
 
     for line in ${PRE_CAUTIONS[@]+"${PRE_CAUTIONS[@]}"}; do
@@ -1710,7 +1927,7 @@ removePlugins() {
 removeMcpServers() {
     local name found=""
 
-    for name in "${REMOVE_MCP[@]}"; do
+    for name in ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; do
         isMcpPresent "${name}" || continue
         found=1
         runClaude mcp remove "${name}" --scope user
@@ -1733,7 +1950,7 @@ removeOldRulesFolder() {
 removeListedPaths() {
     local path found=""
 
-    for path in "${REMOVE_PATHS[@]}"; do
+    for path in ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"}; do
         [[ -e "${path}" || -L "${path}" ]] || continue
         found=1
         removePath "${path}"
@@ -1776,7 +1993,7 @@ isExpectedLink() {
 removeListedLinks() {
     local entry link target found=""
 
-    for entry in "${REMOVE_LINKS[@]}"; do
+    for entry in ${REMOVE_LINKS[@]+"${REMOVE_LINKS[@]}"}; do
         link=${entry%%|*}
 
         if [[ -L "${link}" ]]; then
@@ -1843,6 +2060,7 @@ removeMovedSkills() {
         dir=${dir%/}
         name=$(basename "${dir}")
         [[ -d "${dir}" && ! -L "${dir}" ]] || continue
+        isKeptSkill "${dir}" && continue
 
         if [[ -f "${WORKSPACE_DIR}/.claude/skills/${name}/SKILL.md" ]]; then
             found=1
@@ -1963,15 +2181,15 @@ verifyApply() {
 
     [[ "$(marketplaceRef)" == "${REF}" ]] || problems+=("${MARKETPLACE} 의 ref 가 '$(marketplaceRef)' 다 (원함: '${REF:-없음}')")
 
-    for name in "${REMOVE_MCP[@]}"; do
+    for name in ${REMOVE_MCP[@]+"${REMOVE_MCP[@]}"}; do
         ! isMcpPresent "${name}" || problems+=("걷어낼 MCP 가 남았다: ${name}")
     done
 
-    for path in "${REMOVE_PATHS[@]}"; do
+    for path in ${REMOVE_PATHS[@]+"${REMOVE_PATHS[@]}"}; do
         [[ ! -e "${path}" && ! -L "${path}" ]] || problems+=("지울 경로가 남았다: ${path}")
     done
 
-    for entry in "${REMOVE_LINKS[@]}"; do
+    for entry in ${REMOVE_LINKS[@]+"${REMOVE_LINKS[@]}"}; do
         ! isExpectedLink "${entry}" || problems+=("지울 링크가 남았다: ${entry%%|*}")
     done
 
@@ -2426,6 +2644,8 @@ GO_SCRIPT=""
 GO_KEEP_SCRIPT=""
 GO_PREFLIGHT=""
 GO_APPLY=""
+# 적용을 돌렸는가 — "" (돌리지 않음) · stopped (돌렸으나 멈춤 — 멈춘 단계까지 바뀜) · finished (끝까지)
+GO_APPLIED=""
 
 # 적용이 실패 · 중단되면 꺼낸 스크립트는 남긴다 — apply 가 낸 "이어서 / 되돌리기" 줄이 그 파일을 가리킨다
 # shellcheck disable=SC2329 # trap 으로 부른다
@@ -2530,15 +2750,16 @@ writeGoReport() {
         say "- 장비: ${HOST} · $(uname -m) · macOS $(sw_vers -productVersion 2>/dev/null || echo '?')"
         say "- 대상: dotfiles 기본 브랜치 ${target:-정하지 못함}"
 
-        if [[ "${result}" == 적용* ]]; then
-            say "- 적용한 커밋: $(currentCommits)"
-        else
-            say "- 지금 커밋 (적용 안 함): $(currentCommits)"
-        fi
+        case "${GO_APPLIED}" in
+            finished) say "- 적용한 커밋: $(currentCommits)" ;;
+            stopped) say "- 적용한 커밋 (멈춘 단계까지): $(currentCommits)" ;;
+            *) say "- 대상 커밋: 적용하지 않음 — 이 장비는 지금 $(currentCommits)" ;;
+        esac
 
         [[ -z "${next}" ]] || say "- 다음 할 일: ${next}"
         [[ -z "${rollbackLine}" ]] || say "- 옛 하네스로 되돌리기: ${rollbackLine}"
         [[ ! -s "${GO_APPLY}" ]] || say "- 로그: ${LOG}"
+        printReportSection "지울 것 — 이 장비에 실제로 있는 것 (사전 점검 때 · harness-keep · machine.json 이 지킨 것은 뺌)" "$(sliceOutput "${GO_PREFLIGHT}" '^== 지울 것 — ' '^== ')"
         printReportSection "사전 점검" "$(sliceOutput "${GO_PREFLIGHT}" '^== 1/9 사전 점검' '^== ')"
         printReportSection "적용 뒤 점검 (장비 점검 · dotfiles 점검)" "$(sliceOutput "${GO_APPLY}" '^== 8/9 ' '^== 9/9 ' | grep -E '(장비 점검|dotfiles 점검)' || true)"
         printReportSection "사람이 볼 항목" "$(sliceOutput "${GO_APPLY}" '^== 9/9 ' '')"
@@ -2613,17 +2834,19 @@ goHarness() {
     runTargetScript "${GO_PREFLIGHT}" /dev/null apply --dry-run || rc=$?
     (( rc == 0 )) || finishGo 1 "${blocked}" "사전 점검이 막았다 (사전 점검의 x 줄) — 그 이유를 고친 뒤 같은 한 줄을 다시 친다"
     [[ "${GO_FLAG}" != --check ]] \
-        || finishGo 0 "점검만 (아무것도 바꾸지 않음)" "사전 점검 (특히 이 장비에만 있는 것) 이 괜찮으면 --apply 로 적용한다 (${GO_LINE} --apply)"
+        || finishGo 0 "점검만 (아무것도 바꾸지 않음)" "지울 것 · 사전 점검 (특히 이 장비에만 있는 것) 이 괜찮으면 --apply 로 적용한다 (${GO_LINE} --apply)"
     [[ "${GO_FLAG}" == --apply ]] || askToApply
 
     # 경고는 위 질문으로 이미 물었거나 --apply 로 묻지 않기로 했으므로 --yes. 적용이 끝나기 전에 끊기면 꺼낸 스크립트를 남긴다
     step "적용"
     GO_APPLY=$(makeTempFile)
     GO_KEEP_SCRIPT=1
+    GO_APPLIED=stopped
     rc=0
     runTargetScript "${GO_APPLY}" "$(goApplyInput)" apply --yes || rc=$?
     (( rc == 0 )) || finishGo "${rc}" "적용 실패 (멈춘 단계까지 바뀜)" "실패 출력의 원인을 고친 뒤 같은 한 줄을 다시 친다 — 남은 것만 한다 (${GO_LINE}${GO_FLAG:+ ${GO_FLAG}})"
     GO_KEEP_SCRIPT=""
+    GO_APPLIED=finished
     finishGo 0 "적용 완료" "새 세션을 열어 사람이 볼 항목을 확인한다"
 }
 

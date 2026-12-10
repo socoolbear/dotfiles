@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # harness-reset.sh 격리 시험 틀 — 이 장비의 실제 설정을 건드리지 않고 apply · rollback 을 처음부터 끝까지 돌려 본다.
-# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go — 묻는 go · go --check · go --apply).
+# harness-reset.sh 와 함께 두고 함께 지운다. 시나리오 묶음 N (새 장비) · O (옛 하네스 장비) · M (병합 뒤) · G (병합 뒤 한 줄 진입점 go — 묻는 go · go --check · go --apply · 장비 로컬 지킬 목록 harness-keep).
 # 모든 묶음이 병합 흉내 (bare 원격의 master · main ← 시험할 판) 위에서 --ref 없이 돈다 — settings 에 개인 마켓플레이스 ref 가 없어
 # 병합 전 경로 (--ref harness-reset) 는 Claude Code 가 등록을 거부한다. M1 만 그 경로로 적용했던 장비 (ref 흉내) 에서 시작한다
 #
@@ -114,7 +114,7 @@ parseArgs() {
                 shift
                 ;;
             --only)
-                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-7]|G[1-4])$ ]] || { usage >&2; exit 2; }
+                [[ "${2:-}" =~ ^(N[0-4]|O[1-6]|M[1-7]|G[1-8])$ ]] || { usage >&2; exit 2; }
                 ONLY=$2
                 shift
                 ;;
@@ -2171,6 +2171,32 @@ reportHas() {
     grep -qF -- "$1" "${report}"
 }
 
+# 인자: 절 제목 앞부분 — 마지막 결과 요약 파일의 첫 절 (## 줄) 이 그것인가
+reportFirstSectionIs() {
+    local report first
+
+    report=$(reportFiles | tail -1)
+    [[ -n "${report}" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
+    first=$(grep -m1 '^## ' "${report}" || true)
+    CHECK_DETAIL="첫 절 '${first}'"
+    [[ "${first}" == "## $1"* ]]
+}
+
+# 인자: 절 제목 앞부분, 줄 — 마지막 결과 요약 파일의 그 절 (## 제목부터 다음 ## 앞까지) 에 그 줄이 그대로 있는가
+reportSectionHas() {
+    local report
+
+    report=$(reportFiles | tail -1)
+    [[ -n "${report}" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
+    grep -qxF -- "$2" < <(awk -v title="## $1" 'index($0, title) == 1 { on = 1; next } on && /^## / { exit } on' "${report}")
+}
+
+# 인자: 절 제목 앞부분, 줄 — 결과 요약 파일이 있고 그 절에 그 줄이 없는가
+reportSectionLacks() {
+    [[ -n "$(reportFiles)" ]] || { CHECK_DETAIL="요약 파일 없음"; return 1; }
+    ! reportSectionHas "$1" "$2"
+}
+
 # 출력이 마지막 결과 요약 파일의 전문으로 끝나는가 (go --check · --apply 가 표준출력에 낸다)
 logEndsWithReport() {
     local report lines
@@ -2247,6 +2273,7 @@ scenarioG2() {
     stateFp "${fp}.after-no-tty"
     checkSameFp "지문 그대로 (터미널 아님)" "${fp}.before" "${fp}.after-no-tty"
     check "요약: 터미널이 아님" reportHas "- 결과: 적용 안 함 (터미널이 아님)"
+    check "요약: 대상 커밋 (터미널이 아님 — 적용하지 않음)" reportHas "- 대상 커밋: 적용하지 않음 — 이 장비는 지금 dotfiles "
     check "요약 파일 둘" reportCountIs 2
 }
 
@@ -2301,6 +2328,8 @@ scenarioG5() {
     check "묻지 않음" bash -c '! grep -qF "적용할까요" "$1"' bash "${LAST_LOG}"
     check "적용을 돌리지 않음" bash -c '! grep -qF "== 적용" "$1"' bash "${LAST_LOG}"
     check "요약: 점검만" reportHas "- 결과: 점검만"
+    check "요약: 대상 커밋 (점검만)" reportHas "- 대상 커밋: 적용하지 않음 — 이 장비는 지금 dotfiles "
+    check "요약: 맨 앞 절이 지울 것" reportFirstSectionIs "지울 것 — "
     check "요약: 다음 할 일에 go --apply" reportHas "bash -s go --apply"
     check "요약: 사전 점검 절" reportHas "## 사전 점검"
     check "출력 끝에 요약 전문" logEndsWithReport
@@ -2338,12 +2367,100 @@ scenarioG7() {
     checkRemoved
     check "묻지 않음" bash -c '! grep -qF "적용할까요" "$1"' bash "${LAST_LOG}"
     check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
+    check "요약: 적용한 커밋 (dotfiles master)" reportHas "- 적용한 커밋: dotfiles master "
     check "요약: 적용 뒤 점검 절" reportHas "## 적용 뒤 점검"
     check "출력 끝에 요약 전문" logEndsWithReport
     checkGoReported "적용"
     stateFp "${LOGS}/g7-after.fp"
     [[ ! -f "${LOGS}/g3-after.fp" ]] \
         || checkSameFp "G3 (터미널에서 y) 뒤 지문과 같음" "${LOGS}/g3-after.fp" "${LOGS}/g7-after.fp"
+}
+
+# 장비 로컬 지킬 목록 — 지울 목록의 MCP 하나 · 회사 workspace 와 이름이 같은 스킬 하나 · 지울 경로 하나를 harness-keep 에 적으면
+# go --check 의 「지울 것」 에서 빠지고 go --apply 뒤에도 남는다 (적용 뒤 점검이 남은 것을 실패로 보지 않는다)
+scenarioG8() {
+    local home="${W}/home"
+    local keptMcp="exa"
+    local keptSkill="team-deploy"
+    local keptPath="${home}/.claude/skills/excalidraw-skill"
+    local section="지울 것 — "
+    local name path id plugin=""
+
+    ensureSnap old-merged
+    restoreSnap old-merged
+    # 회사 workspace 의 원격을 받아 둔다 — 같은 이름 스킬 (team-deploy) 을 사전 점검이 원격 기본 브랜치에서 본다
+    sbGit -C "${home}/code/workspace" fetch -q origin
+    # 주석 · 빈 줄 · 앞뒤 공백 · ~ · 끝의 / 를 섞어 적는다
+    printf '# 이 장비에서 남길 것\n\n  %s   # MCP\n%s\n~/.claude/skills/%s/\n' "${keptMcp}" "${keptSkill}" "$(basename "${keptPath}")" \
+        >"${home}/.config/claude/harness-keep"
+    fetchScript master
+
+    for id in "${REMOVE_PLUGINS[@]}"; do
+        hasUserInstall "${id}" >/dev/null 2>&1 || continue
+        plugin=${id}
+        break
+    done
+
+    runGo go-check-keep - --check
+    checkRc "go --check (harness-keep 있음)" 0
+    check "요약: 맨 앞 절이 지울 것" reportFirstSectionIs "${section}"
+
+    if [[ -n "${plugin}" ]]; then
+        check "지울 것: 플러그인 ${plugin}" reportSectionHas "${section}" "    ${plugin}"
+    else
+        record note "밑바탕에 사용자 범위로 깔린 걷어낼 플러그인이 없다 — 지울 것의 플러그인 확인을 건너뜀"
+    fi
+
+    for name in "${REMOVE_MCP[@]}"; do
+        if [[ "${name}" == "${keptMcp}" ]]; then
+            check "지울 것: 지킨 MCP ${name} 빠짐" reportSectionLacks "${section}" "    ${name}"
+            continue
+        fi
+
+        check "지울 것: MCP ${name}" reportSectionHas "${section}" "    ${name}"
+    done
+
+    for path in "${REMOVE_PATHS[@]}"; do
+        [[ -e "${path}" || -L "${path}" ]] || continue
+
+        if [[ "${path}" == "${keptPath}" ]]; then
+            check "지울 것: 지킨 경로 빠짐" reportSectionLacks "${section}" "    ~/${path#"${home}"/}"
+            continue
+        fi
+
+        check "지울 것: 경로 ~/${path#"${home}"/}" reportSectionHas "${section}" "    ~/${path#"${home}"/}"
+    done
+
+    check "지울 것: 지킨 스킬 빠짐" reportSectionLacks "${section}" "    ${keptSkill}"
+    check "지울 것: 끝에 harness-keep 안내" reportSectionHas "${section}" "  남기려면 ~/.config/claude/harness-keep 에 이름을 한 줄씩 적는다"
+    check "사전 점검: 지킨 MCP 를 그대로 둠" reportHas "[그대로 둠] 사용자 범위 MCP ${keptMcp} — harness-keep 이 지킴"
+    check "사전 점검: 지킨 스킬을 그대로 둠" reportHas "[그대로 둠] 사용자 스킬 ${keptSkill} — harness-keep 이 지킴"
+    check "사전 점검: 지킨 경로를 그대로 둠" reportHas "[그대로 둠] 경로 ~/.claude/skills/$(basename "${keptPath}") — harness-keep 이 지킴"
+    check "요약: 대상 커밋 (점검만)" reportHas "- 대상 커밋: 적용하지 않음 — 이 장비는 지금 dotfiles "
+
+    runGo go-apply-keep - --apply
+    checkRc "go --apply (harness-keep 있음) — 적용 뒤 점검 통과" 0
+    noteKnownDefects
+    check "적용 뒤 점검이 지킨 것을 남았다고 보지 않음" bash -c '! grep -qE "걷어낼 MCP 가 남았다|지울 경로가 남았다" "$1"' bash "${LAST_LOG}"
+    check "요약: 적용 완료" reportHas "- 결과: 적용 완료"
+    check "요약: 적용한 커밋 (dotfiles master)" reportHas "- 적용한 커밋: dotfiles master "
+    check "지킨 MCP 남음: ${keptMcp}" isMcpPresent "${keptMcp}"
+    check "지킨 스킬 남음: ${keptSkill}" test -f "${home}/.claude/skills/${keptSkill}/SKILL.md"
+    check "회사 workspace 에 같은 이름 스킬이 생김 (받았는데도 지킴)" test -f "${home}/code/workspace/.claude/skills/${keptSkill}/SKILL.md"
+    check "지킨 경로 남음: ~/${keptPath#"${home}"/}" test -e "${keptPath}"
+
+    for name in "${REMOVE_MCP[@]}"; do
+        [[ "${name}" != "${keptMcp}" ]] || continue
+        check "걷어낸 MCP: ${name}" bash -c '! jq -e --arg name "$1" "(.mcpServers // {}) | has(\$name)" "$2"' bash "${name}" "${home}/.claude/.claude.json"
+    done
+
+    for path in "${REMOVE_PATHS[@]}"; do
+        [[ "${path}" != "${keptPath}" ]] || continue
+        check "지운 경로: ${path#"${home}"/}" bash -c '[[ ! -e "$1" && ! -L "$1" ]]' bash "${path}"
+    done
+
+    checkCommon ""
+    checkMerged
 }
 
 #--------------------------------------------------------------------------
@@ -2410,8 +2527,8 @@ scenariosOf() {
         N) echo "N0 N1 N2 N3 N4" ;;
         O) echo "O1 O2 O3 O4 O5 O6" ;;
         M) echo "M1 M2 M3 M4 M5 M6 M7" ;;
-        G) echo "G1 G2 G3 G4 G5 G6 G7" ;;
-        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 M7 G1 G2 G3 G4 G5 G6 G7" ;;
+        G) echo "G1 G2 G3 G4 G5 G6 G7 G8" ;;
+        all) echo "N0 N1 N2 N3 N4 O1 O2 O3 O4 O5 O6 M1 M2 M3 M4 M5 M6 M7 G1 G2 G3 G4 G5 G6 G7 G8" ;;
     esac
 }
 

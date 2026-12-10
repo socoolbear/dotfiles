@@ -9,16 +9,20 @@
 # 사용:
 #   harness-reset.sh apply [--ref <브랜치>] [--dry-run] [--yes]   새 구성으로 맞춘다. --ref 는 dotfiles · 개인 마켓플레이스를 그 브랜치로 (없으면 기본 브랜치)
 #   harness-reset.sh rollback <archive> [--dry-run]               apply 가 만든 백업으로 옛 하네스에 돌린다 (회사 workspace 는 돌리지 않는다)
-#   harness-reset.sh go                                           다른 장비의 한 줄 진입점 — 기본 브랜치로 사전 점검 (dry-run) → 한 번 묻고 → apply → 결과 요약 (파일 · 클립보드)
+#   harness-reset.sh go [--check | --apply]                       다른 장비의 한 줄 진입점 — 기본 브랜치로 사전 점검 (dry-run) → 한 번 묻고 → apply → 결과 요약 (파일 · 클립보드)
+#              --check  묻지 않고 사전 점검까지만 한다 (대답 n 과 같음). 막힘이 없으면 rc 0
+#              --apply  묻지 않고 적용한다 (대답 y 와 같음 — 사전 점검이 막으면 적용하지 않는다)
+#              둘 다 터미널이 없어도 돌고 (Claude Code 의 Bash 도구), 끝에 결과 요약 전문을 표준출력에도 낸다
 #   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다. 사전 점검은 실제 실행과 같게 돈다 (git fetch 포함)
 #              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다.
 #               Claude Code 를 한 번도 안 띄운 장비는 사전 점검의 claude auth status 가 빈 설정 파일을, python3 확인이 캐시 폴더를 만든다)
 #   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다 (표준입력이 터미널이 아니면 원래 묻지 않는다)
-# Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
+# Claude 세션의 Bash 도구 (2분 제한) 에서는 백그라운드로 돌리거나 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
-# 다른 장비에서는 저장소를 먼저 받지 않고 터미널에서 한 줄 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다):
-#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go
-# go 는 표준입력으로 읽혀도 되게 자신을 복사하지 않는다 — fetch 한 뒤 원격 기본 브랜치의 스크립트를 임시 파일로 꺼내 apply 를 돌리고,
+# 다른 장비에서는 저장소를 먼저 받지 않고 두 줄 — 점검 요약을 보고 괜찮으면 적용 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다):
+#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --check
+#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --apply
+# 선택지 없이 bash -s go 로 치면 터미널에서 한 번 묻는다. go 는 표준입력으로 읽혀도 되게 자신을 복사하지 않는다 — fetch 한 뒤 원격 기본 브랜치의 스크립트를 임시 파일로 꺼내 apply 를 돌리고,
 # 대답은 표준입력이 아니라 터미널 (/dev/tty) 에서 받는다. apply · rollback 을 직접 부를 때는 bash <(git show …) 꼴을 쓰지 않는다
 # (시작할 때 자신을 복사하는데 그 꼴은 빈 파일이 복사된다):
 #   f=$(mktemp) && git -C ~/.dotfiles fetch -q origin && git -C ~/.dotfiles show origin/master:scripts/harness-reset.sh > "$f" && bash "$f" apply
@@ -46,7 +50,7 @@
 #
 # 시험용으로 바꿀 수 있는 경로: HOME · DOTFILES_DIR · WORKSPACE_DIR · CLAUDE_CONFIG_DIR · XDG_CONFIG_HOME · HARNESS_RESET_BACKUP_DIR · HARNESS_RESET_HOST
 #   HARNESS_RESET_TASKSPACES — 점검할 taskspace 워크스페이스 (콜론으로 나눔, 기본 ~/code/personal. 회사 workspace 자신 · 그 바로 아래 폴더는 늘 본다)
-#   HARNESS_RESET_TTY — go 가 대답을 읽는 곳 (기본 /dev/tty)
+#   HARNESS_RESET_TTY — 선택지 없는 go 가 대답을 읽는 곳 (기본 /dev/tty)
 # 로그: ~/.local/state/harness-reset/<날짜>.log (dry-run 은 표준출력만). go 의 결과 요약: ~/.local/state/harness-reset/report-<시각>.md
 
 set -euo pipefail
@@ -228,9 +232,12 @@ usage() {
       사전 점검에서 막히면 아무것도 바꾸지 않고 rc 1. 사전 점검만 보려면 --dry-run
   harness-reset.sh rollback <archive> [--dry-run]
       apply 가 만든 백업 (~/backup_dotfiles/harness-<날짜>-<장비>.tar.gz) 으로 옛 하네스에 돌린다
-  harness-reset.sh go
+  harness-reset.sh go [--check | --apply]
       다른 장비의 한 줄 진입점 — fetch → 기본 브랜치로 사전 점검 (dry-run) → 막힘이 없으면 한 번 묻고 → apply
       → 결과 요약을 ~/.local/state/harness-reset/report-<시각>.md 에 남기고 클립보드에 넣는다
+      --check  묻지 않고 사전 점검까지만 (막힘이 없으면 rc 0)
+      --apply  묻지 않고 적용 (사전 점검이 막으면 적용하지 않는다)
+      두 선택지는 터미널 없이 돌고, 끝에 결과 요약 전문을 표준출력에도 낸다
   --dry-run  상태를 읽기만 하고 할 일을 출력한다 (잠금 · 백업 · 로그 파일도 만들지 않는다)
   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다
 
@@ -2407,12 +2414,14 @@ rollbackHarness() {
 #--------------------------------------------------------------------------
 # go — 다른 장비에서 치는 한 줄의 진입점 (curl … | bash -s go)
 # 표준입력으로 읽혀 자기 파일이 없을 수 있다 — 자신을 복사하지 않고, 원격 기본 브랜치의 스크립트를 임시 파일로 꺼내 apply 를 따로 돌린다.
-# 대답은 터미널에서 받는다 (표준입력은 스크립트가 흘러 들어온 파이프)
+# 대답은 터미널에서 받는다 (표준입력은 스크립트가 흘러 들어온 파이프). --check · --apply 는 묻지 않아 터미널 없이 돈다
 #--------------------------------------------------------------------------
 
 readonly GO_LINE="curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go"
 readonly GO_TTY="${HARNESS_RESET_TTY:-/dev/tty}"
 
+# "" (터미널에서 묻는다) · --check · --apply
+GO_FLAG=""
 GO_SCRIPT=""
 GO_KEEP_SCRIPT=""
 GO_PREFLIGHT=""
@@ -2438,6 +2447,16 @@ pickGoTarget() {
 
 canAsk() {
     (: <"${GO_TTY}") 2>/dev/null
+}
+
+# 적용의 표준입력 — 터미널이 있으면 터미널, 없으면 (Claude Code 에서 go --apply) /dev/null
+goApplyInput() {
+    if canAsk; then
+        printf '%s\n' "${GO_TTY}"
+        return 0
+    fi
+
+    printf '%s\n' /dev/null
 }
 
 # 인자: 출력 파일, 표준입력, 스크립트 인자... — 꺼낸 스크립트를 돌려 화면과 파일에 함께 낸다 (rc 는 스크립트의 것)
@@ -2549,11 +2568,28 @@ finishGo() {
         say "클립보드에 넣지 못했어요 — 위 파일 내용을 메인 세션에 붙여 넣으세요"
     fi
 
+    # --check · --apply 는 Claude Code 가 바로 보여 줄 수 있게 요약 전문을 끝에 한 번 더 낸다
+    [[ -n "${GO_FLAG}" ]] || exit "${status}"
+    say ""
+    cat "${report}"
     exit "${status}"
 }
 
-goHarness() {
+# 터미널에서 한 번 묻는다 — y 가 아니면 적용하지 않고 끝낸다
+askToApply() {
     local answer=""
+
+    canAsk || finishGo 1 "적용 안 함 (터미널이 아님)" "대답을 받을 터미널이 없다 — 터미널에서 같은 한 줄을 치거나, 묻지 않으려면 go --check (점검만) · go --apply (적용)"
+    printf '\n사전 점검을 통과했습니다%s. 적용할까요? [y/N] ' "$(cautionNote)"
+    read -r answer <"${GO_TTY}" || true
+
+    case "${answer}" in
+        y | Y | yes | YES) ;;
+        *) finishGo 1 "거절 (아무것도 바꾸지 않음)" "적용하려면 같은 한 줄을 다시 친다" ;;
+    esac
+}
+
+goHarness() {
     local rc=0
     local blocked="막힘 (아무것도 바꾸지 않음)"
 
@@ -2576,23 +2612,17 @@ goHarness() {
     GO_PREFLIGHT=$(makeTempFile)
     runTargetScript "${GO_PREFLIGHT}" /dev/null apply --dry-run || rc=$?
     (( rc == 0 )) || finishGo 1 "${blocked}" "사전 점검이 막았다 (사전 점검의 x 줄) — 그 이유를 고친 뒤 같은 한 줄을 다시 친다"
-    canAsk || finishGo 1 "적용 안 함 (터미널이 아님)" "대답을 받을 터미널이 없다 — 터미널에서 같은 한 줄을 친다"
+    [[ "${GO_FLAG}" != --check ]] \
+        || finishGo 0 "점검만 (아무것도 바꾸지 않음)" "사전 점검 (특히 이 장비에만 있는 것) 이 괜찮으면 --apply 로 적용한다 (${GO_LINE} --apply)"
+    [[ "${GO_FLAG}" == --apply ]] || askToApply
 
-    printf '\n사전 점검을 통과했습니다%s. 적용할까요? [y/N] ' "$(cautionNote)"
-    read -r answer <"${GO_TTY}" || true
-
-    case "${answer}" in
-        y | Y | yes | YES) ;;
-        *) finishGo 1 "거절 (아무것도 바꾸지 않음)" "적용하려면 같은 한 줄을 다시 친다" ;;
-    esac
-
-    # 경고는 위 질문으로 이미 물었으므로 --yes. 적용이 끝나기 전에 끊기면 꺼낸 스크립트를 남긴다
+    # 경고는 위 질문으로 이미 물었거나 --apply 로 묻지 않기로 했으므로 --yes. 적용이 끝나기 전에 끊기면 꺼낸 스크립트를 남긴다
     step "적용"
     GO_APPLY=$(makeTempFile)
     GO_KEEP_SCRIPT=1
     rc=0
-    runTargetScript "${GO_APPLY}" "${GO_TTY}" apply --yes || rc=$?
-    (( rc == 0 )) || finishGo "${rc}" "적용 실패 (멈춘 단계까지 바뀜)" "실패 출력의 원인을 고친 뒤 같은 한 줄을 다시 친다 — 남은 것만 한다 (${GO_LINE})"
+    runTargetScript "${GO_APPLY}" "$(goApplyInput)" apply --yes || rc=$?
+    (( rc == 0 )) || finishGo "${rc}" "적용 실패 (멈춘 단계까지 바뀜)" "실패 출력의 원인을 고친 뒤 같은 한 줄을 다시 친다 — 남은 것만 한다 (${GO_LINE}${GO_FLAG:+ ${GO_FLAG}})"
     GO_KEEP_SCRIPT=""
     finishGo 0 "적용 완료" "새 세션을 열어 사람이 볼 항목을 확인한다"
 }
@@ -2611,6 +2641,10 @@ parseArgs() {
             --yes)
                 [[ "${COMMAND}" == apply ]] || { usage >&2; exit 2; }
                 ASSUME_YES=1
+                ;;
+            --check | --apply)
+                [[ "${COMMAND}" == go && -z "${GO_FLAG}" ]] || { usage >&2; exit 2; }
+                GO_FLAG=$1
                 ;;
             --ref)
                 [[ "${COMMAND}" == apply && -n "${2:-}" ]] || { usage >&2; exit 2; }

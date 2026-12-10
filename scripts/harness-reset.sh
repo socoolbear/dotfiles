@@ -135,9 +135,8 @@ REMOVE_MARKETPLACES=(
 )
 
 # 사용자 범위 MCP. 장비에 있을 때만 지운다
+# 운영 DB 읽기 MCP (shop-prod-reader · payment-prod-reader · doznut-prod-reader) 는 쓰므로 넣지 않는다
 REMOVE_MCP=(
-    "shop-prod-reader"
-    "payment-prod-reader"
     "exa"
     "payment-pg-local"
     "aside-personal"

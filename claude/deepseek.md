@@ -25,6 +25,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 |------|------|-----------|------|
 | `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` | `755` | `~/.dotfiles` (버전 관리) | `PATH` 앞단 래퍼 — 진짜 claude 를 `exec` 로 치환, 스위치가 켜져 있으면 `--settings` 주입 |
 | `~/.dotfiles/scripts/deepseek-toggle.sh` | `755` | `~/.dotfiles` (버전 관리) | DeepSeek 모드 토글·상태·키 입력 CLI (`ds`) |
+| `~/.dotfiles/scripts/deepseek-settings-sync.sh` | `755` | `~/.dotfiles` (버전 관리) | 모델 매핑 값을 로컬 `deepseek.json` 에 반영 (`make sync` 가 호출) |
 | `~/.dotfiles/claude/deepseek.md` | `644` | `~/.dotfiles` (버전 관리) | 본 참고 문서 |
 | `~/.local/bin/claude` | 심볼릭 링크 | 로컬 | `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` 를 가리킴 |
 | `~/.local/bin/ds` | 심볼릭 링크 | 로컬 | `~/.dotfiles/scripts/deepseek-toggle.sh` 를 가리킴 |
@@ -32,6 +33,8 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 | `~/.local/state/claude/use-deepseek` | 자동 생성/삭제 | 로컬 | `ds on` 시 생성, `ds off` 시 삭제되는 스위치 파일 |
 
 스크립트·문서는 `~/.dotfiles` 저장소에 두어 백업·버전 관리하고, API 키가 담긴 `deepseek.json` 만 저장소 밖 로컬에 둡니다. `~/.local/bin/claude`·`~/.local/bin/ds` 는 저장소 스크립트를 가리키는 심볼릭 링크입니다.
+
+모델 매핑 값은 `scripts/deepseek-settings-sync.sh` 가 소유하고 `make sync` 가 로컬 `deepseek.json` 에 반영하므로 장비마다 손으로 고치지 않습니다 (다른 장비는 `git pull` + `make sync`, 매일 `dotfiles-auto-update` 로 자동). 매핑을 바꾸려면 그 스크립트의 값을 고쳐 커밋합니다. API 키 등 다른 값은 건드리지 않습니다.
 
 ---
 
@@ -54,7 +57,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
      | `haiku` (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) | `deepseek-flash` |
      | 내장 서브에이전트 (`CLAUDE_CODE_SUBAGENT_MODEL`) | `deepseek-flash` |
 
-     `deepseek-v4-pro` 는 기본 매핑에서 빠진다 (느려서) — 쓰려면 `opus` 값을 되돌린다. 깊은 사고는 `fable` → `agy -p`(Gemini) 로 나간다.
+     `deepseek-v4-pro` 는 기본 매핑에서 빠진다 (느려서) — 쓰려면 `scripts/deepseek-settings-sync.sh` 의 값을 고쳐 커밋한다. 깊은 사고는 `fable` → `agy -p`(Gemini) 로 나간다.
 
 3. **예외 통과 및 호환성 설정**
    - **Tool Search 비활성화 (`ENABLE_TOOL_SEARCH: "false"`)**: Claude Code 2.1.286+의 Tool Search는 `tool_definition` 블록을 보내는데, DeepSeek Anthropic 호환 API는 `tool_reference`만 인식해 `422 unknown variant tool_definition` 오류가 납니다. `deepseek.json`에서 이를 꺼서 도구를 처음부터 직접 로드하도록 설정했습니다.

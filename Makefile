@@ -243,6 +243,9 @@ sync: ohmyzsh ohmytmux
 	@# Claude 플러그인 맞추기 — settings.json 에서 켠 플러그인 중 없는 것 설치 + 장치별 장비 등록 (launchd 등) 다시 걸기
 	@bash $(DOTFILES)/scripts/claude-plugins-sync.sh
 
+	@# DeepSeek 모델 매핑을 저장소 값으로 맞춘다 (deepseek.json 이 없는 장비는 건너뜀)
+	@bash $(DOTFILES)/scripts/deepseek-settings-sync.sh
+
 	@# mise config 신뢰 (심링크 직후 mise 가 untrusted 로 보지 않도록)
 	@command -v mise >/dev/null 2>&1 && mise trust $(DOTFILES)/mise/config.toml >/dev/null 2>&1 || true
 

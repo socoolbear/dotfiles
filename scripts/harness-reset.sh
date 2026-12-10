@@ -12,12 +12,12 @@
 #   harness-reset.sh go [--check | --apply]                       다른 장비의 한 줄 진입점 — 기본 브랜치로 사전 점검 (dry-run) → 한 번 묻고 → apply → 결과 요약 (파일 · 클립보드)
 #              --check  묻지 않고 사전 점검까지만 한다 (대답 n 과 같음). 막힘이 없으면 rc 0
 #              --apply  묻지 않고 적용한다 (대답 y 와 같음 — 사전 점검이 막으면 적용하지 않는다)
-#              둘 다 터미널이 없어도 돌고 (Claude Code 의 Bash 도구), 끝에 결과 요약 전문을 표준출력에도 낸다
+#              둘 다 터미널이 없어도 돌고 (Claude Code 프롬프트의 ! — 세션의 Bash 도구로는 안전 훅이 막는다), 끝에 결과 요약 전문을 표준출력에도 낸다
 #   --dry-run  상태를 읽기만 하고 할 일을 출력한다. 잠금 · 백업 · 로그 파일도 만들지 않는다. 사전 점검은 실제 실행과 같게 돈다 (git fetch 포함)
 #              (dotfiles 의 git status 가 settings 비공개 필터를 부르므로 그 보관 파일 private.json 은 다시 쓰일 수 있다 — 내용은 같다.
 #               Claude Code 를 한 번도 안 띄운 장비는 사전 점검의 claude auth status 가 빈 설정 파일을, python3 확인이 캐시 폴더를 만든다)
 #   --yes      사전 점검에 경고가 있어도 묻지 않고 계속한다 (표준입력이 터미널이 아니면 원래 묻지 않는다)
-# Claude 세션의 Bash 도구 (2분 제한) 에서는 백그라운드로 돌리거나 터미널에서 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
+# Claude 세션의 Bash 도구 (2분 제한) 가 아니라 터미널이나 Claude Code 프롬프트의 ! 로 돌린다 — 강제로 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않는다
 #
 # 다른 장비에서는 저장소를 먼저 받지 않고 두 줄 — 점검 요약을 보고 괜찮으면 적용 (받기는 3단계가 백업 · 깨끗함 확인 뒤에 한다):
 #   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --check

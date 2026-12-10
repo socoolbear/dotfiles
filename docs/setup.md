@@ -126,7 +126,7 @@ mise trust ~/.dotfiles/mise/config.toml
 
 하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (스크립트가 새 규칙을 깐 뒤 받습니다). 이 스크립트와 아래 두 줄은 모든 장비에 적용한 뒤 지웁니다.
 
-- **쓰던 장비 · 새 장비 (`make fresh` 뒤)**: 아래 두 줄을 차례로 칩니다 — 먼저 `go --check` 로 점검 요약을 보고, 괜찮으면 `go --apply`. 둘 다 묻지 않아 Claude Code 의 Bash 도구에서도 돌고, 터미널에서 쳐도 됩니다. 저장소를 먼저 받지 않으므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성도 이 스크립트가 합니다
+- **쓰던 장비 · 새 장비 (`make fresh` 뒤)**: 아래 두 줄을 차례로 칩니다 — 먼저 `go --check` 로 점검 요약을 보고, 괜찮으면 `go --apply`. 둘 다 묻지 않아 터미널에서도, Claude Code 프롬프트에서 앞에 `!` 를 붙여서도 (`! curl … | bash -s go --check`) 칠 수 있습니다. 저장소를 먼저 받지 않으므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성도 이 스크립트가 합니다
 
   ```shell
   # 1. 점검만 — 아무것도 바꾸지 않는다 (막힘이 없으면 rc 0)
@@ -135,7 +135,7 @@ mise trust ~/.dotfiles/mise/config.toml
   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --apply
   ```
 
-- Claude Code 에서 `go --apply` 는 백그라운드로 돌립니다 — 몇 분 걸려 Bash 도구의 시간 제한에 끊기면 settings 되돌리기 · 잠금 풀기가 돌지 않습니다. 안전 훅이 파이프 실행 (`… | bash -s`) 을 막으면 같은 줄을 터미널에서 칩니다
+- Claude Code 에서는 세션에 시키지 않고 사용자가 프롬프트에 `!` 를 붙여 칩니다 — 세션의 Bash 도구로 치면 안전 훅 (cc-safety-net `analysis.dynamic-shell-source`) 이 내려받은 스크립트 실행을 막습니다 (파이프 · 파일로 받아 실행 모두). `!` 로 친 출력은 대화에 그대로 들어오므로 끝의 요약을 세션이 바로 읽습니다
 - 두 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → `--check` 는 여기서 멈춤 · `--apply` 는 경고가 있어도 묻지 않고 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣고, 끝에 표준출력으로도 냄 — 메인 세션에 그대로 붙여 넣습니다
 - 선택지 없이 `bash -s go` 로 치면 터미널에서 사전 점검 뒤 "적용할까요? [y/N]" 을 한 번 묻습니다 (경고도 이 질문 하나로)
 - 장비마다 업무가 달라 하네스 세부 (그 장비에만 깐 플러그인 · 손으로 넣은 설정 · 개인 규칙 · 스킬) 가 다를 수 있어, 사전 점검이 「이 장비에만 있는 것」 을 알립니다 — 그대로 둠 (목록 밖 플러그인 · 마켓플레이스 · MCP · `rules/` 의 workstyle 밖 파일 · 사용자 스킬 · 에이전트 · 명령 · `settings.local.json`) · 딸려 지워짐 (지울 마켓플레이스에서 깐 목록 밖 플러그인 · 회사 workspace 와 이름만 같은 스킬 등) · `make sync` 가 바꿀 것 (링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 손으로 고친 plist) · settings 키 차이 (값은 쓰지 않음) · 앞선 저장소. dotfiles 에 원격에 없는 로컬 커밋이 있으면 막습니다

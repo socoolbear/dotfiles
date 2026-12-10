@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Claude Code DeepSeek 스위치 (dotfiles: scripts/deepseek-toggle.sh — fable 스위치와 같은 패턴)
 # 사용법:
-#   ds on       DeepSeek 모드 켜기 (메인 + 자식 세션 모두 적용)
-#   ds off      DeepSeek 모드 끄기 (즉시 기존 Max 20x 로 원복)
-#   ds status   현재 상태 확인
-#   ds set-key  DeepSeek API 키 안전 입력 (화면에 표시되지 않음)
+#   ds on                              DeepSeek 모드 켜기 (메인 + 자식 세션 모두 적용)
+#   ds off                             DeepSeek 모드 끄기 (즉시 기존 Max 20x 로 원복)
+#   ds status                          현재 상태 확인
+#   ds set-key [deepseek|openrouter]   프로바이더 선택 · API 키 안전 입력 · deepseek.json 생성/갱신
 set -euo pipefail
 
 SWITCH_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/claude/use-deepseek"
 DEEPSEEK_SETTINGS="${XDG_CONFIG_HOME:-${HOME}/.config}/claude/deepseek.json"
+
+readonly DEEPSEEK_BASE_URL="https://api.deepseek.com/anthropic"
+readonly DEEPSEEK_FLASH_MODEL="deepseek-flash"
+
+readonly OPENROUTER_BASE_URL="https://openrouter.ai/api"
+readonly OPENROUTER_FLASH_MODEL="deepseek/deepseek-v4.1-flash-1017"
 
 key_configured() {
     [[ -f "${DEEPSEEK_SETTINGS}" ]] || return 1
@@ -17,11 +23,38 @@ key_configured() {
     [[ -n "${token}" && "${token}" != "<DEEPSEEK_API_KEY>" ]]
 }
 
+current_base_url() {
+    [[ -f "${DEEPSEEK_SETTINGS}" ]] || return 0
+    jq -r '.env.ANTHROPIC_BASE_URL // empty' "${DEEPSEEK_SETTINGS}" 2>/dev/null || true
+}
+
+provider_label() {
+    local base_url="${1:-}"
+    case "${base_url}" in
+        *openrouter.ai*)
+            echo "OpenRouter (${base_url})"
+            ;;
+        *api.deepseek.com*)
+            echo "DeepSeek 공식 (${base_url})"
+            ;;
+        "")
+            echo "미설정"
+            ;;
+        *)
+            echo "직접 지정 (${base_url})"
+            ;;
+    esac
+}
+
 print_status() {
     local mode="꺼짐 (기존 Claude Max 20x 사용)"
     if [[ -f "${SWITCH_FILE}" ]]; then
         mode="켜짐 (메인 + 자식 세션 모두 DeepSeek 사용)"
     fi
+
+    local base_url provider_state
+    base_url="$(current_base_url)"
+    provider_state="$(provider_label "${base_url}")"
 
     local key_state="미설정 ('ds set-key' 실행 필요)"
     if key_configured; then
@@ -32,8 +65,163 @@ print_status() {
     resolved="$(command -v claude 2>/dev/null || echo "없음")"
 
     echo "DeepSeek 모드: ${mode}"
+    echo "프로바이더:    ${provider_state}"
     echo "API 키:        ${key_state}"
     echo "claude 경로:   ${resolved}"
+}
+
+choose_provider() {
+    local arg="${1:-}"
+    local default_choice="1"
+    local base_url choice
+
+    if [[ -n "${arg}" ]]; then
+        case "${arg}" in
+            1|deepseek)
+                echo "deepseek"
+                return 0
+                ;;
+            2|openrouter)
+                echo "openrouter"
+                return 0
+                ;;
+            *)
+                echo "오류: 지원하지 않는 프로바이더입니다: ${arg} (deepseek | openrouter)" >&2
+                return 2
+                ;;
+        esac
+    fi
+
+    base_url="$(current_base_url)"
+    if [[ "${base_url}" == *openrouter.ai* ]]; then
+        default_choice="2"
+    fi
+
+    {
+        echo "프로바이더 선택:"
+        echo "  1) DeepSeek 공식 (${DEEPSEEK_BASE_URL})"
+        echo "  2) OpenRouter    (${OPENROUTER_BASE_URL})"
+        printf '선택 [1/2, 기본: %s]: ' "${default_choice}"
+    } >&2
+
+    IFS= read -r choice || true
+    choice="${choice:-${default_choice}}"
+
+    case "${choice}" in
+        1|deepseek)
+            echo "deepseek"
+            ;;
+        2|openrouter)
+            echo "openrouter"
+            ;;
+        *)
+            echo "취소됨: 1 또는 2를 선택해 주세요." >&2
+            return 1
+            ;;
+    esac
+}
+
+confirm_key_prefix() {
+    local provider="$1"
+    local api_key="$2"
+    local warn="" answer=""
+
+    if [[ "${provider}" == "deepseek" && "${api_key}" == sk-or-* ]]; then
+        warn="경고: 입력한 키가 'sk-or-' 로 시작합니다 (OpenRouter 키 형식)."
+    elif [[ "${provider}" == "openrouter" && "${api_key}" != sk-or-* ]]; then
+        warn="경고: OpenRouter 키는 보통 'sk-or-' 로 시작합니다."
+    fi
+
+    if [[ -n "${warn}" ]]; then
+        echo "${warn}" >&2
+        printf '그대로 저장할까요? [y/N]: ' >&2
+        IFS= read -r answer || true
+        case "${answer}" in
+            y|Y) ;;
+            *)
+                echo "취소됨." >&2
+                return 1
+                ;;
+        esac
+    fi
+}
+
+run_set_key() {
+    local provider_arg="${1:-}"
+    local provider base_url flash_model flash_model_1m provider_name
+    local api_key tmp src_json
+
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "오류: jq 가 필요합니다." >&2
+        exit 1
+    fi
+
+    provider="$(choose_provider "${provider_arg}")" || exit $?
+
+    case "${provider}" in
+        deepseek)
+            base_url="${DEEPSEEK_BASE_URL}"
+            flash_model="${DEEPSEEK_FLASH_MODEL}"
+            flash_model_1m="${DEEPSEEK_FLASH_MODEL}[1m]"
+            provider_name="DeepSeek 공식"
+            ;;
+        openrouter)
+            base_url="${OPENROUTER_BASE_URL}"
+            flash_model="${OPENROUTER_FLASH_MODEL}"
+            flash_model_1m="${OPENROUTER_FLASH_MODEL}[1m]"
+            provider_name="OpenRouter"
+            ;;
+    esac
+
+    printf '%s API Key 입력 (화면에 표시되지 않습니다): ' "${provider_name}" >&2
+    IFS= read -rs api_key || true
+    echo "" >&2
+
+    if [[ -z "${api_key}" ]]; then
+        echo "취소됨: 빈 값입니다." >&2
+        exit 1
+    fi
+
+    if ! confirm_key_prefix "${provider}" "${api_key}"; then
+        unset api_key
+        exit 1
+    fi
+
+    mkdir -p "$(dirname "${DEEPSEEK_SETTINGS}")"
+
+    src_json="{}"
+    if [[ -f "${DEEPSEEK_SETTINGS}" ]] && jq empty "${DEEPSEEK_SETTINGS}" >/dev/null 2>&1; then
+        src_json="$(cat "${DEEPSEEK_SETTINGS}")"
+    fi
+
+    tmp="$(mktemp "${DEEPSEEK_SETTINGS}.tmp.XXXXXX")"
+    chmod 600 "${tmp}"
+
+    jq \
+        --arg baseUrl "${base_url}" \
+        --arg apiKey "${api_key}" \
+        --arg flash "${flash_model}" \
+        --arg flash1m "${flash_model_1m}" '
+        .model = $flash1m
+        | .env = (.env // {})
+        | .env.ANTHROPIC_BASE_URL = $baseUrl
+        | .env.ANTHROPIC_AUTH_TOKEN = $apiKey
+        | .env.ANTHROPIC_API_KEY = ""
+        | .env.API_TIMEOUT_MS = (.env.API_TIMEOUT_MS // "600000")
+        | .env.ANTHROPIC_MODEL = $flash1m
+        | .env.ANTHROPIC_DEFAULT_OPUS_MODEL = $flash1m
+        | .env.ANTHROPIC_DEFAULT_SONNET_MODEL = $flash1m
+        | .env.ANTHROPIC_DEFAULT_HAIKU_MODEL = $flash
+        | .env.CLAUDE_CODE_SUBAGENT_MODEL = $flash
+        | .env.ENABLE_TOOL_SEARCH = "false"
+        | .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+    ' <<<"${src_json}" >"${tmp}"
+
+    mv -f "${tmp}" "${DEEPSEEK_SETTINGS}"
+    chmod 600 "${DEEPSEEK_SETTINGS}"
+    unset api_key
+
+    echo "저장 완료: ${provider_name} · 모델 ${flash_model} (${DEEPSEEK_SETTINGS}, 권한 600)"
 }
 
 cmd="${1:-status}"
@@ -44,7 +232,7 @@ case "${cmd}" in
         print_status
         if ! key_configured; then
             echo ""
-            echo "안내: 먼저 'ds set-key' 로 DeepSeek API 키를 입력해 주세요."
+            echo "안내: 먼저 'ds set-key' 로 API 키를 입력해 주세요."
         fi
         ;;
     off)
@@ -55,31 +243,14 @@ case "${cmd}" in
         print_status
         ;;
     set-key)
-        if [[ ! -f "${DEEPSEEK_SETTINGS}" ]]; then
-            echo "오류: ${DEEPSEEK_SETTINGS} 파일이 없습니다." >&2
-            exit 1
-        fi
-        printf 'DeepSeek API Key 입력 (화면에 표시되지 않습니다): ' >&2
-        IFS= read -rs api_key
-        echo "" >&2
-        if [[ -z "${api_key}" ]]; then
-            echo "취소됨: 빈 값입니다." >&2
-            exit 1
-        fi
-        tmp="$(mktemp "${DEEPSEEK_SETTINGS}.tmp.XXXXXX")"
-        chmod 600 "${tmp}"
-        jq --arg k "${api_key}" '.env.ANTHROPIC_AUTH_TOKEN = $k' "${DEEPSEEK_SETTINGS}" > "${tmp}"
-        mv -f "${tmp}" "${DEEPSEEK_SETTINGS}"
-        chmod 600 "${DEEPSEEK_SETTINGS}"
-        unset api_key
-        echo "API 키 저장 완료 (${DEEPSEEK_SETTINGS}, 권한 600)"
+        run_set_key "${2:-}"
         ;;
     -h|--help|help)
-        echo "사용법: ds on | ds off | ds status | ds set-key"
+        echo "사용법: ds on | ds off | ds status | ds set-key [deepseek|openrouter]"
         ;;
     *)
         echo "알 수 없는 명령: ${cmd}" >&2
-        echo "사용법: ds on | ds off | ds status | ds set-key" >&2
+        echo "사용법: ds on | ds off | ds status | ds set-key [deepseek|openrouter]" >&2
         exit 2
         ;;
 esac

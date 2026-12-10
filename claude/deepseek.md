@@ -24,8 +24,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 | 경로 | 권한 | 저장 위치 | 역할 |
 |------|------|-----------|------|
 | `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` | `755` | `~/.dotfiles` (버전 관리) | `PATH` 앞단 래퍼 — 진짜 claude 를 `exec` 로 치환, 스위치가 켜져 있으면 `--settings` 주입 |
-| `~/.dotfiles/scripts/deepseek-toggle.sh` | `755` | `~/.dotfiles` (버전 관리) | DeepSeek 모드 토글·상태·키 입력 CLI (`ds`) |
-| `~/.dotfiles/scripts/deepseek-settings-sync.sh` | `755` | `~/.dotfiles` (버전 관리) | 모델 매핑 값을 로컬 `deepseek.json` 에 반영 (`make sync` 가 호출) |
+| `~/.dotfiles/scripts/deepseek-toggle.sh` | `755` | `~/.dotfiles` (버전 관리) | DeepSeek 모드 토글·상태·프로바이더/키 설정 CLI (`ds`) |
 | `~/.dotfiles/claude/deepseek.md` | `644` | `~/.dotfiles` (버전 관리) | 본 참고 문서 |
 | `~/.local/bin/claude` | 심볼릭 링크 | 로컬 | `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` 를 가리킴 |
 | `~/.local/bin/ds` | 심볼릭 링크 | 로컬 | `~/.dotfiles/scripts/deepseek-toggle.sh` 를 가리킴 |
@@ -34,7 +33,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
 스크립트·문서는 `~/.dotfiles` 저장소에 두어 백업·버전 관리하고, API 키가 담긴 `deepseek.json` 만 저장소 밖 로컬에 둡니다. `~/.local/bin/claude`·`~/.local/bin/ds` 는 저장소 스크립트를 가리키는 심볼릭 링크입니다.
 
-모델 매핑 값은 `scripts/deepseek-settings-sync.sh` 가 소유하고 `make sync` 가 로컬 `deepseek.json` 에 반영하므로 장비마다 손으로 고치지 않습니다 (다른 장비는 `git pull` + `make sync`, 매일 `dotfiles-auto-update` 로 자동). 매핑을 바꾸려면 그 스크립트의 값을 고쳐 커밋합니다. API 키 등 다른 값은 건드리지 않습니다.
+새 장비에서는 `ds set-key` (또는 `ds set-key deepseek` / `ds set-key openrouter`) 를 실행하면 프로바이더에 맞는 엔드포인트 · 모델 매핑 · API 키로 `~/.config/claude/deepseek.json` (권한 `600`) 이 자동 생성·갱신됩니다.
 
 ---
 
@@ -48,16 +47,16 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 2. **모델 매핑 및 `--model fable` 자동 치환**
    - `deepseek.json` 매핑:
 
-     | Claude 별칭 / 용도 | DeepSeek 모델 |
-     |--------------------|---------------|
-     | 기본 (`model` · `ANTHROPIC_MODEL` — `claude -p` · SDK) | `deepseek-flash[1m]` |
-     | `opus` (`ANTHROPIC_DEFAULT_OPUS_MODEL` — 메인 `cc`·`cct` · 하위 세션 · 깊은 조사) | `deepseek-flash[1m]` |
-     | `fable` (자식 세션 등이 `--model fable` 전달 시) | 래퍼가 `opus`로 자동 치환 → `deepseek-flash[1m]` |
-     | `sonnet` (`ANTHROPIC_DEFAULT_SONNET_MODEL`) | `deepseek-flash[1m]` |
-     | `haiku` (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) | `deepseek-flash` |
-     | 내장 서브에이전트 (`CLAUDE_CODE_SUBAGENT_MODEL`) | `deepseek-flash` |
+     | Claude 별칭 / 용도 | DeepSeek 공식 | OpenRouter |
+     |--------------------|---------------|------------|
+     | 기본 (`model` · `ANTHROPIC_MODEL` — `claude -p` · SDK) | `deepseek-flash[1m]` | `deepseek/deepseek-v4.1-flash-1017[1m]` |
+     | `opus` (`ANTHROPIC_DEFAULT_OPUS_MODEL` — 메인 `cc`·`cct` · 하위 세션 · 깊은 조사) | `deepseek-flash[1m]` | `deepseek/deepseek-v4.1-flash-1017[1m]` |
+     | `fable` (자식 세션 등이 `--model fable` 전달 시) | 래퍼가 `opus`로 자동 치환 → `deepseek-flash[1m]` | `deepseek/deepseek-v4.1-flash-1017[1m]` |
+     | `sonnet` (`ANTHROPIC_DEFAULT_SONNET_MODEL`) | `deepseek-flash[1m]` | `deepseek/deepseek-v4.1-flash-1017[1m]` |
+     | `haiku` (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) | `deepseek-flash` | `deepseek/deepseek-v4.1-flash-1017` |
+     | 내장 서브에이전트 (`CLAUDE_CODE_SUBAGENT_MODEL`) | `deepseek-flash` | `deepseek/deepseek-v4.1-flash-1017` |
 
-     `deepseek-v4-pro` 는 기본 매핑에서 빠진다 (느려서) — 쓰려면 `scripts/deepseek-settings-sync.sh` 의 값을 고쳐 커밋한다. 깊은 사고는 `fable` → `agy -p`(Gemini) 로 나간다.
+     `deepseek-v4-pro` 는 기본 매핑에서 빠진다 (느려서) — 쓰려면 `deepseek.json` 의 `opus` 값을 바꾸거나 `scripts/deepseek-toggle.sh` 기본값을 고친다. 깊은 사고는 `fable` → `agy -p`(Gemini) 로 나간다.
 
 3. **예외 통과 및 호환성 설정**
    - **Tool Search 비활성화 (`ENABLE_TOOL_SEARCH: "false"`)**: Claude Code 2.1.286+의 Tool Search는 `tool_definition` 블록을 보내는데, DeepSeek Anthropic 호환 API는 `tool_reference`만 인식해 `422 unknown variant tool_definition` 오류가 납니다. `deepseek.json`에서 이를 꺼서 도구를 처음부터 직접 로드하도록 설정했습니다.
@@ -71,10 +70,12 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
 ## 4. 사용법
 
-### 최초 1회: API 키 등록 및 켜기
+### 최초 1회: 프로바이더 · API 키 등록 및 켜기
 ```zsh
-# 1. API 키 안전 입력 (화면에 안 보이고 셸/atuin 히스토리에 남지 않음, chmod 600 유지)
+# 1. 프로바이더 선택 (1: DeepSeek 공식 / 2: OpenRouter) + API 키 안전 입력
+#    deepseek.json 이 없어도 자동 생성되며, 권한 600 유지 · 셸/atuin 히스토리에 남지 않음
 ds set-key
+# 인자로 바로 지정도 가능: ds set-key deepseek | ds set-key openrouter
 
 # 2. DeepSeek 모드 켜기 (메인 + 자식 세션 모두 적용)
 ds on
@@ -88,7 +89,7 @@ rehash
 ds status
 ```
 평소처럼 `cc` 또는 `cct`를 실행한 뒤, 세션 안에서 `/status`를 입력해 아래를 확인합니다.
-- API Base URL: `https://api.deepseek.com/anthropic`
+- API Base URL: `https://api.deepseek.com/anthropic` (DeepSeek 공식) 또는 `https://openrouter.ai/api` (OpenRouter)
 - 인증: `ANTHROPIC_AUTH_TOKEN` (`oauth_token`)
 
 ### 단발성 실행 (`ds off` 상태에서 한 번만 쓰기)

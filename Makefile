@@ -120,6 +120,8 @@ LINKS_SINGLE := \
     scripts/fable-pause.sh:.local/bin/fable \
     scripts/mcp-lazy.mjs:.local/bin/mcp-lazy \
     scripts/mcp-secret-env.sh:.local/bin/mcp-secret-env \
+    scripts/claude-deepseek-wrapper.sh:.local/bin/claude \
+    scripts/deepseek-toggle.sh:.local/bin/ds \
     mcp/dbhub-pg-readonly.toml:.config/dbhub/pg-readonly.toml \
     mcp/dbhub-mysql-readonly.toml:.config/dbhub/mysql-readonly.toml
 

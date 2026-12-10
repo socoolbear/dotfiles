@@ -192,8 +192,7 @@
     "cc-plugin-you-should-know@builtin": true,
     "sessions@socoolbear-cc-marketplace": true,
     "workstyle@socoolbear-cc-marketplace": true,
-    "cc-safety-net@cc-marketplace": true,
-    "datadog@claude-plugins-official": true
+    "cc-safety-net@cc-marketplace": true
   },
   "extraKnownMarketplaces": {
     "socoolbear-cc-marketplace": {

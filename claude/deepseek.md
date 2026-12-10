@@ -47,7 +47,8 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
      | Claude 별칭 / 용도 | DeepSeek 모델 |
      |--------------------|---------------|
-     | 기본 / `opus` (`ANTHROPIC_DEFAULT_OPUS_MODEL`) | `deepseek-v4-pro[1m]` |
+     | 기본 (메인·대화형 세션 — `model` · `ANTHROPIC_MODEL`) | `deepseek-flash[1m]` |
+     | `opus` (`ANTHROPIC_DEFAULT_OPUS_MODEL`, 깊은 코드 읽기 조사) | `deepseek-v4-pro[1m]` |
      | `fable` (자식 세션 등이 `--model fable` 전달 시) | 래퍼가 `opus`로 자동 치환 → `deepseek-v4-pro[1m]` |
      | `sonnet` (`ANTHROPIC_DEFAULT_SONNET_MODEL`) | `deepseek-flash[1m]` |
      | `haiku` (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) | `deepseek-flash` |
@@ -59,7 +60,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
    - **예약 메일 발송** (`scripts/send-mail.sh`의 `mcp__claude_ai_Gmail` 포함 호출): 그대로 원본 `claude` 통과 → 장비 점검·자동 갱신 메일 발송 무영향.
    - **API 키 미설정 가드**: `deepseek.json`에 `"<DEEPSEEK_API_KEY>"` 자리표시자가 남아 있으면 실행 전 안내 메시지를 출력하고 종료합니다.
 
-4. **하네스 분기** — 스위치(`~/.local/state/claude/use-deepseek`)가 켜져 있으면 workstyle `core.md` 의 모델 이름을 아래로 읽는다: `fable` → `agy -p '<프롬프트>'`(Gemini 4 Neon, DeepSeek 이 fable 을 모른다), `opus` · `sonnet` · `haiku` → `deepseek.json` 이 매핑, 서브에이전트 기본값(명시 안 함) → `deepseek-flash`(사고가 필요한 조사 · 리뷰는 `model: "opus"` 명시), `fable off/on`(Fable 쉼) → 무효.
+4. **하네스 분기** — 스위치(`~/.local/state/claude/use-deepseek`)가 켜져 있으면 workstyle `core.md` 의 모델 이름을 아래로 읽는다: `fable` → `agy -p '<프롬프트>'`(Gemini 4 Neon, DeepSeek 이 fable 을 모른다), 메인 세션 기본 → `deepseek-flash`(조율 · 대화는 빠른 모델), `opus` → `deepseek-v4-pro`(깊은 코드 읽기 조사), `sonnet` · `haiku` → `deepseek-flash`, 서브에이전트 기본값(명시 안 함) → `deepseek-flash`(사고가 필요한 조사 · 리뷰는 `model: "opus"` 명시 → v4-pro), `fable off/on`(Fable 쉼) → 무효.
 
 ---
 

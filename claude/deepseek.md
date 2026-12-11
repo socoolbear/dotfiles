@@ -23,7 +23,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
 | 경로 | 권한 | 저장 위치 | 역할 |
 |------|------|-----------|------|
-| `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` | `755` | `~/.dotfiles` (버전 관리) | `PATH` 앞단 래퍼 — 진짜 claude 를 `exec` 로 치환, 스위치가 켜져 있으면 `--settings` 주입 |
+| `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` | `755` | `~/.dotfiles` (버전 관리) | `PATH` 앞단 래퍼 — 진짜 claude 를 `exec` 로 치환, 스위치가 켜져 있으면 호출자 `--settings` 와 deepseek 설정을 병합해 주입 |
 | `~/.dotfiles/scripts/deepseek-toggle.sh` | `755` | `~/.dotfiles` (버전 관리) | DeepSeek 모드 토글·상태·프로바이더/키 설정 CLI (`ds`) |
 | `~/.dotfiles/claude/deepseek.md` | `644` | `~/.dotfiles` (버전 관리) | 본 참고 문서 |
 | `~/.local/bin/claude` | 심볼릭 링크 | 로컬 | `~/.dotfiles/scripts/claude-deepseek-wrapper.sh` 를 가리킴 |
@@ -41,7 +41,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
 1. **메인·자식 세션 일괄 적용**
    - 이 장비의 `PATH`에서 `~/.local/bin`이 다른 claude 설치 위치보다 앞에 있으므로, 대화형 `cc`·`cct`뿐 아니라 `sessions:child-session`의 `spawn.sh`가 새 tmux pane/Herdr 터미널에서 실행하는 `claude`도 자동으로 `~/.local/bin/claude`를 거칩니다.
-   - 스위치 파일(`~/.local/state/claude/use-deepseek`)이 있거나 `CLAUDE_USE_DEEPSEEK=1`이면 `--settings ~/.config/claude/deepseek.json`을 첫 지시(`--`) 앞에 주입합니다.
+   - 스위치 파일(`~/.local/state/claude/use-deepseek`)이 있거나 `CLAUDE_USE_DEEPSEEK=1`이면 **호출자가 준 `--settings` 값들(인라인 JSON·파일 경로)과 `~/.config/claude/deepseek.json` 을 jq 로 재귀 병합**해 하나의 `--settings` 로 **프로그램 이름 바로 뒤에** 넘깁니다. 호출자의 `permissions`·`hooks` (예: 봇의 비밀 파일 deny) 가 살아남고 DeepSeek 의 `env`·`model` 이 얹힙니다 — 키가 겹치면 deepseek 우선. 병합 결과는 argv 에 넣지 않고 `mktemp` 파일(`600`) 로 넘깁니다 (어댑터 오류 로그가 argv 를 그대로 찍어 API 토큰이 샐 수 있음). 호출자 `--settings` 가 없으면 `deepseek.json` 경로 하나만 넘기고, 병합이 실패하면 보호 설정 없이 실행하지 않고 오류로 끝냅니다. 첫 지시(`--`) 뒤 인자는 건드리지 않습니다.
    - 래퍼는 `command -v` 재귀를 피하기 위해 자기 자신(`~/.local/bin/claude`)이 있는 디렉토리를 제외한 `PATH`에서 진짜 claude 를 먼저 찾고, 못 찾으면 `/opt/homebrew/bin`·`/usr/local/bin`·`/usr/bin` 순서로 확인해 `exec` 로 치환합니다 (`/opt/homebrew/bin` 하드코딩 제거 — x86 Mac 은 `/usr/local/bin`). `exec` 치환이므로 `spawn.sh`의 부모 PID 탐색(`find_parent_claude_pid`)과 권한 플래그 상속이 그대로 동작합니다.
 
 2. **모델 매핑 및 `--model fable` 자동 치환**

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code DeepSeek 전환 래퍼 (dotfiles: scripts/claude-deepseek-wrapper.sh)
 # ~/.local/state/claude/use-deepseek 스위치 파일이 있거나 CLAUDE_USE_DEEPSEEK=1 이면
-# --settings ~/.config/claude/deepseek.json 을 덧붙여 메인 · 자식 세션 모두 DeepSeek API 로 연결한다.
+# 호출자가 준 --settings 들과 ~/.config/claude/deepseek.json 을 재귀 병합해 하나의 --settings 로
+# 메인 · 자식 세션 모두 DeepSeek API 로 연결한다 (호출자의 permissions·hooks 를 살린다).
 # 되돌리기: ds off
 # 완전 제거: claude/deepseek.md 「완전 제거」 참고
 set -euo pipefail
@@ -33,6 +34,40 @@ find_real_claude() {
     done
 
     return 1
+}
+
+# 호출자 --settings 값들 (인라인 JSON 또는 파일 경로) 과 deepseek.json 을 재귀 병합한 임시 파일 경로를 돌려준다.
+# 병합 결과를 argv 에 넣으면 어댑터 오류 로그가 argv 를 그대로 찍어 API 토큰이 샌다 — mktemp 파일 (기본 600) 로 넘긴다.
+# 키가 겹치면 deepseek 우선 — 호출자 설정들을 먼저, deepseek.json 을 마지막에 둔다.
+merge_settings() {
+    local caller_values=("$@")
+    local stream merged value
+
+    stream="$(mktemp "${TMPDIR:-/tmp}/claude-deepseek-settings.stream.XXXXXX")" || return 1
+    merged="$(mktemp "${TMPDIR:-/tmp}/claude-deepseek-settings.XXXXXX")" || { rm -f "${stream}"; return 1; }
+
+    for value in "${caller_values[@]}"; do
+        if [[ "${value}" == \{* ]]; then
+            printf '%s\n' "${value}" >> "${stream}"
+        elif [[ -f "${value}" ]]; then
+            cat -- "${value}" >> "${stream}"
+        else
+            echo "오류: --settings 값이 JSON 도 파일도 아닙니다: ${value}" >&2
+            rm -f "${stream}" "${merged}"
+            return 1
+        fi
+    done
+
+    cat -- "${DEEPSEEK_SETTINGS}" >> "${stream}"
+
+    if ! jq -c -s 'reduce .[] as $x ({}; . * $x)' "${stream}" > "${merged}"; then
+        echo "오류: --settings 병합에 실패했습니다. 보호 설정 (permissions·hooks) 이 빠진 채 실행하지 않습니다." >&2
+        rm -f "${stream}" "${merged}"
+        return 1
+    fi
+
+    rm -f "${stream}"
+    printf '%s\n' "${merged}"
 }
 
 REAL_CLAUDE="$(find_real_claude)"
@@ -83,43 +118,72 @@ if grep -q '"<DEEPSEEK_API_KEY>"' "${DEEPSEEK_SETTINGS}" 2>/dev/null; then
     exit 1
 fi
 
-# 자식 세션 (spawn.sh) 등이 --model fable 을 넘기면 DeepSeek 이 모르는 모델이므로 opus (→ deepseek-v4-pro[1m]) 로 치환
-# --settings 는 첫 지시(--) 앞에 넣어 옵션으로 인식되고, 이전 --settings 보다 뒤에 오게 한다
-before_args=()
-after_args=()
+# exec 뒤에는 파일을 지울 수 없으므로 하루 지난 병합 파일만 치운다
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'claude-deepseek-settings.*' -mtime +1 -delete 2>/dev/null || true
+
+# 호출자의 --settings 를 빼내고 (병합해서 맨 앞 --settings 하나로 다시 넣는다), 자식 세션 (spawn.sh) 등이
+# --model fable 을 넘기면 DeepSeek 이 모르는 모델이므로 opus (→ deepseek-v4-pro[1m]) 로 치환
+args=("$@")
+caller_settings=()
+final_args=()
 expect_model_val=0
 past_double_dash=0
+index=0
 
-for arg in "$@"; do
+while [[ ${index} -lt ${#args[@]} ]]; do
+    arg="${args[index]}"
+    index=$((index + 1))
+
     if [[ "${past_double_dash}" -eq 1 ]]; then
-        after_args+=("${arg}")
+        final_args+=("${arg}")
         continue
     fi
+
     if [[ "${expect_model_val}" -eq 1 ]]; then
         if [[ "${arg}" == *fable* ]]; then
-            before_args+=("opus")
+            final_args+=("opus")
         else
-            before_args+=("${arg}")
+            final_args+=("${arg}")
         fi
         expect_model_val=0
         continue
     fi
+
     case "${arg}" in
         --)
             past_double_dash=1
-            after_args+=("${arg}")
+            final_args+=("${arg}")
+            ;;
+        --settings)
+            if [[ ${index} -lt ${#args[@]} ]]; then
+                caller_settings+=("${args[index]}")
+                index=$((index + 1))
+            else
+                echo "오류: --settings 뒤에 값이 없습니다" >&2
+                exit 1
+            fi
+            ;;
+        --settings=*)
+            caller_settings+=("${arg#--settings=}")
             ;;
         --model)
             expect_model_val=1
-            before_args+=("${arg}")
+            final_args+=("${arg}")
             ;;
         --model=*fable*)
-            before_args+=("--model=opus")
+            final_args+=("--model=opus")
             ;;
         *)
-            before_args+=("${arg}")
+            final_args+=("${arg}")
             ;;
     esac
 done
 
-exec "${REAL_CLAUDE}" ${before_args[@]+"${before_args[@]}"} --settings "${DEEPSEEK_SETTINGS}" ${after_args[@]+"${after_args[@]}"}
+if [[ ${#caller_settings[@]} -eq 0 ]]; then
+    settings_arg="${DEEPSEEK_SETTINGS}"
+else
+    settings_arg="$(merge_settings ${caller_settings[@]+"${caller_settings[@]}"})" || exit 1
+fi
+
+# --settings 는 프로그램 이름 바로 뒤에 한 번만 — subcommand 뒤로 가면 `unknown option '--settings'` 가 난다
+exec "${REAL_CLAUDE}" --settings "${settings_arg}" ${final_args[@]+"${final_args[@]}"}

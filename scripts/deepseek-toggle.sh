@@ -4,11 +4,15 @@
 #   ds on                              DeepSeek 모드 켜기 (메인 + 자식 세션 모두 적용)
 #   ds off                             DeepSeek 모드 끄기 (즉시 기존 Max 20x 로 원복)
 #   ds status                          현재 상태 확인
-#   ds set-key [deepseek|openrouter]   프로바이더 선택 · API 키 안전 입력 · deepseek.json 생성/갱신
+#   ds set-key [deepseek|openrouter]   프로바이더 선택 · API 키를 macOS 키체인에 저장 · deepseek.json 생성/갱신
 set -euo pipefail
 
 SWITCH_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/claude/use-deepseek"
 DEEPSEEK_SETTINGS="${XDG_CONFIG_HOME:-${HOME}/.config}/claude/deepseek.json"
+
+# API 키는 deepseek.json 이 아니라 macOS 키체인에 둔다 — Claude Code 가 apiKeyHelper 로 실행할 때마다 꺼낸다
+readonly KEYCHAIN_SERVICE="claude-deepseek-api-key"
+readonly API_KEY_HELPER="security find-generic-password -s ${KEYCHAIN_SERVICE} -w"
 
 readonly DEEPSEEK_BASE_URL="https://api.deepseek.com/anthropic"
 readonly DEEPSEEK_FLASH_MODEL="deepseek-flash"
@@ -17,10 +21,7 @@ readonly OPENROUTER_BASE_URL="https://openrouter.ai/api"
 readonly OPENROUTER_FLASH_MODEL="deepseek/deepseek-v4.1-flash-1017"
 
 key_configured() {
-    [[ -f "${DEEPSEEK_SETTINGS}" ]] || return 1
-    local token
-    token="$(jq -r '.env.ANTHROPIC_AUTH_TOKEN // empty' "${DEEPSEEK_SETTINGS}" 2>/dev/null || true)"
-    [[ -n "${token}" && "${token}" != "<DEEPSEEK_API_KEY>" ]]
+    security find-generic-password -s "${KEYCHAIN_SERVICE}" >/dev/null 2>&1
 }
 
 current_base_url() {
@@ -58,7 +59,7 @@ print_status() {
 
     local key_state="미설정 ('ds set-key' 실행 필요)"
     if key_configured; then
-        key_state="설정됨 (${DEEPSEEK_SETTINGS})"
+        key_state="설정됨 (macOS 키체인: ${KEYCHAIN_SERVICE})"
     fi
 
     local resolved
@@ -187,6 +188,13 @@ run_set_key() {
         exit 1
     fi
 
+    if ! security add-generic-password -U -a "${USER}" -s "${KEYCHAIN_SERVICE}" -w "${api_key}"; then
+        unset api_key
+        echo "오류: macOS 키체인에 API 키를 저장하지 못했습니다." >&2
+        exit 1
+    fi
+    unset api_key
+
     mkdir -p "$(dirname "${DEEPSEEK_SETTINGS}")"
 
     src_json="{}"
@@ -199,13 +207,14 @@ run_set_key() {
 
     jq \
         --arg baseUrl "${base_url}" \
-        --arg apiKey "${api_key}" \
+        --arg apiKeyHelper "${API_KEY_HELPER}" \
         --arg flash "${flash_model}" \
         --arg flash1m "${flash_model_1m}" '
         .model = $flash1m
         | .env = (.env // {})
         | .env.ANTHROPIC_BASE_URL = $baseUrl
-        | .env.ANTHROPIC_AUTH_TOKEN = $apiKey
+        | .apiKeyHelper = $apiKeyHelper
+        | del(.env.ANTHROPIC_AUTH_TOKEN)
         | .env.ANTHROPIC_API_KEY = ""
         | .env.API_TIMEOUT_MS = (.env.API_TIMEOUT_MS // "600000")
         | .env.ANTHROPIC_MODEL = $flash1m
@@ -219,9 +228,8 @@ run_set_key() {
 
     mv -f "${tmp}" "${DEEPSEEK_SETTINGS}"
     chmod 600 "${DEEPSEEK_SETTINGS}"
-    unset api_key
 
-    echo "저장 완료: ${provider_name} · 모델 ${flash_model} (${DEEPSEEK_SETTINGS}, 권한 600)"
+    echo "저장 완료: ${provider_name} · 모델 ${flash_model} (키: macOS 키체인 ${KEYCHAIN_SERVICE}, 설정: ${DEEPSEEK_SETTINGS})"
 }
 
 cmd="${1:-status}"

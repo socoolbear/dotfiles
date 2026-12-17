@@ -4,7 +4,7 @@
 
 | 디렉토리 | 설명 | 대상 경로 | 자동 링크 |
 |----------|------|-----------|-----------|
-| `zsh/` | Zsh 설정 (oh-my-zsh) | `~/.zshrc`, `~/.zshenv` | ✅ |
+| `zsh/` | Zsh 설정 (oh-my-zsh) · 인증 갱신 묶음 (`auth-refresh`) 일반 틀 | `~/.zshrc`, `~/.zshenv`, `~/.config/zsh/auth-refresh.zsh` | ✅ |
 | `vim/` | Vim/GVim 설정 | `~/.vimrc`, `~/.gvimrc` | ✅ |
 | `idea/` | IdeaVim (JetBrains IDE) | `~/.ideavimrc` | ✅ |
 | `tmux/` | Tmux 설정 (oh-my-tmux) | `~/.config/tmux/` | ✅ |
@@ -30,6 +30,7 @@
 |--------|--------|
 | `zsh/zshrc` | `~/.zshrc` |
 | `zsh/zshenv` | `~/.zshenv` |
+| `zsh/auth-refresh.zsh` | `~/.config/zsh/auth-refresh.zsh` *(아침 인증 묶음 일반 틀 — 장비별 URL · 별칭은 저장소 밖 `~/.config/zsh/auth-refresh.local.zsh`, `docs/auth-refresh.md`)* |
 | `vim/vimrc` | `~/.vimrc` |
 | `vim/gvimrc` | `~/.gvimrc` |
 | `idea/ideavimrc` | `~/.ideavimrc` |

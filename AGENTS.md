@@ -43,6 +43,7 @@ make help        # 명령어 목록 출력
 | 기존 장비에서 옮길 파일 + zsh history 동기화 옵션 | `@docs/migration.md` |
 | 프로젝트별 `.env` 관리 (1Password CLI) | `@docs/secrets.md` |
 | GitHub 계정 분리 (side 계정 적용 범위) | `@docs/github-accounts.md` |
+| 아침 인증 묶음 (`auth-refresh`) 일반 틀 · 장비별 로컬 설정 · 시험 | `@docs/auth-refresh.md` |
 
 > 위 표의 `@docs/...` 항목은 해당 작업에 진입할 때 **반드시 먼저 읽어야 함** 을 의미합니다.
 

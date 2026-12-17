@@ -104,6 +104,7 @@ auto-update-log:
 LINKS_SINGLE := \
     zsh/zshrc:.zshrc \
     zsh/zshenv:.zshenv \
+    zsh/auth-refresh.zsh:.config/zsh/auth-refresh.zsh \
     vim/vimrc:.vimrc \
     vim/gvimrc:.gvimrc \
     idea/ideavimrc:.ideavimrc \

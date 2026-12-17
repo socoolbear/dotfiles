@@ -224,6 +224,9 @@ cct() {
     fi
 }
 
+# 인증 갱신 묶음 (auth-refresh) — 일반 틀은 링크된 파일을 읽고, 장비별 URL · 단계 별칭은 ~/.config/zsh/auth-refresh.local.zsh 에서 읽는다 (docs/auth-refresh.md)
+[[ -r "${HOME}/.config/zsh/auth-refresh.zsh" ]] && source "${HOME}/.config/zsh/auth-refresh.zsh"
+
 
 #--------------------------------------------------------------------------
 # Claude & Claude Code

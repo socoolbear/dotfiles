@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+#
+# 하네스 재구성 부트스트랩 — 마켓플레이스 등록 · harness-rebuild 플러그인 설치 뒤
+# 설치된 플러그인의 스크립트 폴더 (skills/harness-rebuild/scripts/ — harness-rebuild.sh · lib/) 를
+# 임시 폴더로 복사해 그 안의 harness-rebuild.sh 를 실행한다.
+# 플러그인 자체를 다시 설치하거나 걷어내도 실행 중인 사본이 사라지지 않게 한다.
+#
+# 사용:
+#   harness-rebuild                     계획 분석 (analyze — 변경 없음)
+#   harness-rebuild --check             위와 같음
+#   harness-rebuild --apply [옵션...]   apply --dry-run 으로 계획을 보여 주고 확인받은 뒤 apply --yes
+#                                       (터미널이 아니면 계획만 보여 주고 적용하지 않는다)
+#   harness-rebuild <명령> [인자...]    analyze · backup · apply · rollback 을 플러그인에 그대로 전달
+#   harness-rebuild -h | --help         도움말
+#
+# 플러그인에 그대로 전달하는 옵션: --config FILE · --archive FILE · --dry-run · --yes
+# apply --dry-run · apply --yes 는 그대로 전달하고, apply [옵션...] 은 계획 확인 뒤 --yes 로 적용한다.
+#
+# 다른 장비에서 (터미널에서 한 줄 — 저장소를 먼저 받지 않는다):
+#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash
+#   curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash -s -- --apply
+#
+# 시험용 환경 변수:
+#   HARNESS_REBUILD_PLUGIN_SCRIPT — 마켓플레이스 등록 · 설치는 건너뛰고 이 스크립트를 실행
+#   HARNESS_REBUILD_TTY — --apply 확인을 읽을 곳 (기본 /dev/tty)
+
+set -euo pipefail
+
+readonly MARKETPLACE_NAME="socoolbear-cc-marketplace"
+readonly MARKETPLACE_URL="https://github.com/socoolbear/cc-marketplace.git"
+readonly PLUGIN_NAME="harness-rebuild"
+readonly PLUGIN_ID="${PLUGIN_NAME}@${MARKETPLACE_NAME}"
+readonly CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+readonly ASK_TTY="${HARNESS_REBUILD_TTY:-/dev/tty}"
+
+TMP_DIR=""
+FORWARD=()
+YES_FLAG=""
+
+usage() {
+    cat <<'EOF'
+하네스 재구성 (harness-rebuild) 부트스트랩 — 마켓플레이스 등록 · 플러그인 설치 · 실행
+
+  harness-rebuild                     계획 분석 (analyze — 변경 없음)
+  harness-rebuild --check             위와 같음
+  harness-rebuild --apply [옵션...]   apply --dry-run 으로 계획을 보여 주고 확인받은 뒤 apply --yes
+                                      터미널이 아니면 계획만 보여 주고 적용하지 않는다
+  harness-rebuild <명령> [인자...]    analyze · backup · apply · rollback 을 플러그인에 그대로 전달
+  harness-rebuild -h | --help         이 도움말
+
+플러그인에 그대로 전달하는 옵션:
+  --config FILE     장비 설정 (~/.config/claude/harness-rebuild.json)
+  --archive FILE    백업 archive 경로
+  --dry-run         상태를 바꾸지 않고 할 일만 출력
+  --yes             확인 없이 진행
+
+다른 장비에서 (터미널에서 한 줄 — 저장소를 먼저 받지 않는다):
+  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash
+  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash -s -- --apply
+EOF
+}
+
+say() {
+    printf '%s\n' "$*"
+}
+
+warn() {
+    printf '  ! %s\n' "$*" >&2
+}
+
+die() {
+    printf '  x %s\n' "$*" >&2
+    exit 1
+}
+
+cleanup() {
+    if [[ -n "${TMP_DIR}" && -d "${TMP_DIR}" ]]; then
+        rm -rf "${TMP_DIR}"
+    fi
+}
+
+makeTempDir() {
+    local dir
+
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-rebuild.XXXXXX") || die "임시 폴더를 만들지 못했습니다"
+    [[ -n "${dir}" && -d "${dir}" ]] || die "임시 폴더를 만들지 못했습니다"
+    printf '%s\n' "${dir}"
+}
+
+# claude 명령은 $HOME 에서 표준입력 없이 돌린다 — 실행 위치의 프로젝트 settings 선언까지 건드리지 않게
+runClaude() {
+    (cd "${HOME}" && claude "$@" </dev/null)
+}
+
+marketplaceKnown() {
+    local file="${CLAUDE_DIR}/plugins/known_marketplaces.json"
+
+    [[ -f "${file}" ]] || return 1
+
+    if command -v jq >/dev/null 2>&1; then
+        jq -e --arg name "${MARKETPLACE_NAME}" 'has($name)' "${file}" >/dev/null 2>&1
+        return $?
+    fi
+
+    grep -qF "\"${MARKETPLACE_NAME}\"" "${file}"
+}
+
+pluginInstalled() {
+    local file="${CLAUDE_DIR}/plugins/installed_plugins.json"
+
+    [[ -f "${file}" ]] || return 1
+
+    if command -v jq >/dev/null 2>&1; then
+        jq -e --arg id "${PLUGIN_ID}" '
+            (.plugins[$id] // [])
+            | map(select((.scope // "user") == "user"))
+            | length > 0' "${file}" >/dev/null 2>&1
+        return $?
+    fi
+
+    grep -qF "\"${PLUGIN_ID}\"" "${file}"
+}
+
+ensurePluginInstalled() {
+    command -v claude >/dev/null 2>&1 \
+        || die "claude CLI 가 필요합니다 — Claude Code 를 설치하고 로그인한 뒤 다시 실행하세요"
+
+    if ! runClaude plugin marketplace add "${MARKETPLACE_URL}" --scope user; then
+        if marketplaceKnown; then
+            runClaude plugin marketplace update "${MARKETPLACE_NAME}" \
+                || warn "마켓플레이스 갱신 실패 — 지금 사본으로 계속합니다"
+        else
+            die "마켓플레이스 ${MARKETPLACE_NAME} 를 등록하지 못했습니다"
+        fi
+    fi
+
+    if ! runClaude plugin install "${PLUGIN_ID}" --scope user; then
+        pluginInstalled || die "플러그인 ${PLUGIN_ID} 를 설치하지 못했습니다"
+        warn "플러그인 설치 명령이 실패했지만 설치 기록이 있어 계속합니다"
+    fi
+}
+
+# ~/.claude/plugins/cache/<마켓플레이스>/<플러그인>/<판>/skills/harness-rebuild/scripts/harness-rebuild.sh 중 가장 높은 판
+latestCacheScript() {
+    local cacheRoot="${CLAUDE_DIR}/plugins/cache/${MARKETPLACE_NAME}/${PLUGIN_NAME}"
+    local path version candidates=""
+
+    [[ -d "${cacheRoot}" ]] || return 0
+
+    for path in "${cacheRoot}"/*/skills/harness-rebuild/scripts/harness-rebuild.sh; do
+        [[ -f "${path}" ]] || continue
+        version=${path#"${cacheRoot}"/}
+        version=${version%%/*}
+        candidates="${candidates}${version}"$'\t'"${path}"$'\n'
+    done
+
+    [[ -n "${candidates}" ]] || return 0
+
+    printf '%s' "${candidates}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -f2-
+}
+
+findPluginScript() {
+    local installed="${CLAUDE_DIR}/plugins/installed_plugins.json"
+    local installPath=""
+    local path=""
+
+    if command -v claude >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        installPath=$(claude plugin list --json 2>/dev/null | jq -r --arg id "${PLUGIN_ID}" '
+            (if type == "array" then . else (.plugins // []) end)
+            | map(select((.id // "") == $id and ((.scope // "user") == "user")))
+            | last | (.installPath // empty)' 2>/dev/null || true)
+        if [[ -n "${installPath}" && -f "${installPath}/skills/harness-rebuild/scripts/harness-rebuild.sh" ]]; then
+            printf '%s\n' "${installPath}/skills/harness-rebuild/scripts/harness-rebuild.sh"
+            return 0
+        fi
+    fi
+
+    if [[ -f "${installed}" ]] && command -v jq >/dev/null 2>&1; then
+        installPath=$(jq -r --arg id "${PLUGIN_ID}" '
+            (.plugins[$id] // [])
+            | map(select((.scope // "user") == "user"))
+            | last | (.installPath // empty)' "${installed}" 2>/dev/null || true)
+        if [[ -n "${installPath}" && -f "${installPath}/skills/harness-rebuild/scripts/harness-rebuild.sh" ]]; then
+            printf '%s\n' "${installPath}/skills/harness-rebuild/scripts/harness-rebuild.sh"
+            return 0
+        fi
+    fi
+
+    path=$(latestCacheScript)
+    [[ -z "${path}" ]] || printf '%s\n' "${path}"
+    [[ -n "${path}" ]]
+}
+
+canAsk() {
+    (: <"${ASK_TTY}") 2>/dev/null
+}
+
+runPlugin() {
+    local script=$1
+
+    shift
+    bash "${script}" "$@"
+}
+
+# apply 의 확인 흐름 — 계획 (--dry-run) 을 보여 준 뒤 터미널에서 묻고 --yes 로 적용한다.
+# --yes 를 이미 주었으면 묻지 않고, 터미널이 없으면 계획만 보여 주고 적용하지 않는다
+runApplyFlow() {
+    local script=$1
+    local arg i=0
+    local rc=0
+    local answer=""
+    local -a baseOpts=()
+    local -a dryArgs=()
+    local -a yesArgs=()
+
+    while (( i < ${#FORWARD[@]} )); do
+        arg=${FORWARD[$i]}
+        case "${arg}" in
+            --yes) YES_FLAG=1 ;;
+            --dry-run) ;;
+            *) baseOpts+=("${arg}") ;;
+        esac
+        i=$(( i + 1 ))
+    done
+
+    dryArgs=(apply --dry-run)
+    yesArgs=(apply --yes)
+    if (( ${#baseOpts[@]} > 0 )); then
+        dryArgs+=("${baseOpts[@]}")
+        yesArgs+=("${baseOpts[@]}")
+    fi
+
+    rc=0
+    bash "${script}" "${dryArgs[@]}" || rc=$?
+    (( rc == 0 )) || return "${rc}"
+
+    if [[ -n "${YES_FLAG}" ]]; then
+        bash "${script}" "${yesArgs[@]}"
+        return $?
+    fi
+
+    if ! canAsk; then
+        say ""
+        say "터미널이 아니라 계획만 보여 주었습니다 (적용하지 않음) — 터미널에서 --apply 로 다시 실행하세요"
+        return 1
+    fi
+
+    printf '\n계획을 적용할까요? [y/N] '
+    read -r answer <"${ASK_TTY}" || true
+
+    case "${answer}" in
+        y | Y | yes | YES)
+            bash "${script}" "${yesArgs[@]}"
+            ;;
+        *)
+            say "적용하지 않았습니다"
+            return 1
+            ;;
+    esac
+}
+
+main() {
+    local subcommand=""
+    local checkFlag=""
+    local applyFlag=""
+    local dryFlag=""
+    local arg i=0
+    local mode=""
+    local pluginScript=""
+    local scriptDir=""
+    local scriptName=""
+    local -a pluginArgs=()
+
+    while (( $# > 0 )); do
+        case "$1" in
+            -h | --help)
+                usage
+                exit 0
+                ;;
+            --check)
+                [[ -z "${applyFlag}" ]] || { usage >&2; exit 2; }
+                checkFlag=1
+                shift
+                ;;
+            --apply)
+                [[ -z "${checkFlag}" ]] || { usage >&2; exit 2; }
+                applyFlag=1
+                shift
+                ;;
+            analyze | backup | apply | rollback)
+                [[ -z "${subcommand}" ]] || { usage >&2; exit 2; }
+                subcommand=$1
+                shift
+                ;;
+            --dry-run)
+                dryFlag=1
+                FORWARD+=("$1")
+                shift
+                ;;
+            --yes)
+                YES_FLAG=1
+                FORWARD+=("$1")
+                shift
+                ;;
+            --config | --archive)
+                [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+                FORWARD+=("$1" "$2")
+                shift 2
+                ;;
+            -*)
+                if [[ -n "${subcommand}" ]]; then
+                    FORWARD+=("$1")
+                    shift
+                else
+                    usage >&2
+                    exit 2
+                fi
+                ;;
+            *)
+                if [[ -n "${subcommand}" ]]; then
+                    FORWARD+=("$1")
+                    shift
+                else
+                    usage >&2
+                    exit 2
+                fi
+                ;;
+        esac
+    done
+
+    [[ -z "${checkFlag}" || -z "${subcommand}" ]] || { usage >&2; exit 2; }
+    [[ -z "${applyFlag}" || -z "${subcommand}" ]] || { usage >&2; exit 2; }
+
+    if [[ -n "${checkFlag}" ]]; then
+        mode="run"
+        pluginArgs=(analyze)
+    elif [[ -n "${applyFlag}" ]]; then
+        if [[ -n "${dryFlag}" ]]; then
+            mode="run"
+            pluginArgs=(apply)
+        else
+            mode="apply-flow"
+        fi
+    elif [[ -n "${subcommand}" ]]; then
+        if [[ "${subcommand}" == apply && -z "${dryFlag}" && -z "${YES_FLAG}" ]]; then
+            mode="apply-flow"
+        else
+            mode="run"
+            pluginArgs=("${subcommand}")
+        fi
+    else
+        mode="run"
+        pluginArgs=(analyze)
+    fi
+
+    if [[ "${mode}" == "run" ]]; then
+        if (( ${#FORWARD[@]} > 0 )); then
+            pluginArgs+=("${FORWARD[@]}")
+        fi
+    fi
+
+    if [[ -n "${HARNESS_REBUILD_PLUGIN_SCRIPT:-}" ]]; then
+        pluginScript=${HARNESS_REBUILD_PLUGIN_SCRIPT}
+        [[ -f "${pluginScript}" ]] || die "HARNESS_REBUILD_PLUGIN_SCRIPT 파일이 없습니다: ${pluginScript}"
+    else
+        ensurePluginInstalled
+        pluginScript=$(findPluginScript) \
+            || die "설치된 플러그인 스크립트를 찾지 못했습니다 (${PLUGIN_ID}: skills/harness-rebuild/scripts/harness-rebuild.sh)"
+    fi
+
+    scriptDir=$(dirname "${pluginScript}")
+    scriptName=$(basename "${pluginScript}")
+    TMP_DIR=$(makeTempDir)
+    cp -R "${scriptDir}" "${TMP_DIR}/scripts"
+    chmod +x "${TMP_DIR}/scripts/${scriptName}"
+    pluginScript="${TMP_DIR}/scripts/${scriptName}"
+
+    if [[ "${mode}" == "apply-flow" ]]; then
+        runApplyFlow "${pluginScript}"
+    else
+        runPlugin "${pluginScript}" "${pluginArgs[@]}"
+    fi
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+main "$@"

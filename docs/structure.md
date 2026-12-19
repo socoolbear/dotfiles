@@ -17,7 +17,7 @@
 | `npm/` | 글로벌 NPM 패키지 매니페스트 (`make npm` 이 사용) | — | ❌ (repo 내부 참조) |
 | `git/` | Git 설정 (alias / delta / include) | `~/.gitconfig`, `~/.gitignore_global` | ✅ |
 | `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 1시간마다 키체인 비밀값 사본 정리와 만료 임박 알림) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
-| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`claude-usage-scan.py` — Claude 사용량 집계), 스크립트 시험 (`tests/` — 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
+| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`harness-rebuild` 부트스트랩 · `cc-safety-net-policy.sh` · `harness-post-checks.sh` · `workspace-refresh.sh` · `claude-usage-scan.py` — Claude 사용량 집계), 스크립트 시험 (`tests/` — 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
 | `mcp/` | MCP 서버 설정 파일 (dbhub 읽기 전용 설정) | `~/.config/dbhub/` | ✅ |
 | `macos/` | macOS 시스템 기본값 스크립트 (`defaults.sh`, `make macos` 가 실행) | — | ❌ (스크립트 직접 실행) |
 | `docs/` | 저장소 문서 (목록은 `AGENTS.md` 상세 가이드 표) | — | ❌ (문서 전용) |

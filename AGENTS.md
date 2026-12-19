@@ -33,6 +33,8 @@ make backup      # 호스트 로컬 데이터 백업 (~/backup_dotfiles/)
 make help        # 명령어 목록 출력
 ```
 
+하네스 초기화 · 재구성 (기존 설정 백업 · 분석 · 필요한 것만 재설치 · 되돌리기) 은 cc-marketplace 의 `harness-rebuild` 플러그인을 `scripts/harness-rebuild` 부트스트랩으로 부릅니다 (`docs/setup.md` 「Claude」).
+
 ## 상세 가이드
 
 | 주제 | 참조 |

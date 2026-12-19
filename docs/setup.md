@@ -124,32 +124,45 @@ mise trust ~/.dotfiles/mise/config.toml
 
 `make sync` 가 `~/.claude/` 하위 (settings.json, scripts) 를 심링크합니다. 전역 규칙은 workstyle 플러그인의 것이라 dotfiles 가 걸지 않습니다 — 플러그인을 설치하면 세션 시작 훅이 `~/.claude/rules/workstyle/` 로 복사하고, 그다음 세션부터 실립니다. 에이전트 · 스킬은 dotfiles 가 아니라 플러그인 (`enabledPlugins`) 이 싣습니다. dotfiles 를 깔 수 없는 장비와 조직 정책 (필요한 플러그인 선언) 은 비공개 워크스페이스 repo 의 `SETUP.md` 를 따릅니다.
 
-하네스 reset 기간 (옛 하네스 → 새 구성으로 옮기는 동안): 비공개 워크스페이스 repo 는 `scripts/harness-reset.sh` 로만 받습니다. 손으로 먼저 받으면 그 저장소의 규칙 글이 아직 깔리지 않은 새 전역 규칙을 가리킵니다 (스크립트가 새 규칙을 깐 뒤 받습니다). 이 스크립트와 아래 두 줄은 모든 장비에 적용한 뒤 지웁니다.
+하네스 재구성 (`harness-rebuild`): cc-marketplace 플러그인 `harness-rebuild@socoolbear-cc-marketplace` 가 기존 설정을 백업하고 Claude Code 를 최초 설치 상태로 되돌린 뒤 백업을 분석해 필요한 것만 다시 설치 · 복원 · 검증하고 되돌리기 archive 를 남깁니다. 쓰던 장비 · 새 장비(`make fresh` 뒤) 모두 아래 두 줄을 차례로 칩니다 — 먼저 `--check` 로 분석 결과를 보고, 괜찮으면 `--apply` 로 적용합니다. 저장소를 먼저 받지 않으므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다.
 
-- **쓰던 장비 · 새 장비 (`make fresh` 뒤)**: 아래 두 줄을 차례로 칩니다 — 먼저 `go --check` 로 점검 요약을 보고, 괜찮으면 `go --apply`. 둘 다 묻지 않아 터미널에서도, Claude Code 프롬프트에서 앞에 `!` 를 붙여서도 (`! curl … | bash -s go --check`) 칠 수 있습니다. 저장소를 먼저 받지 않으므로 `~/.dotfiles` 가 어느 브랜치 · 커밋이든 같은 명령입니다. 1Password 승인 창은 `git fetch` 에서 뜹니다. `make sync` 가 하지 않는 마켓플레이스 등록 · 남길 플러그인 설치 · `~/.cc-safety-net/policy.json` 작성도 이 스크립트가 합니다
-
-  ```shell
-  # 1. 점검만 — 아무것도 바꾸지 않는다 (막힘이 없으면 rc 0)
-  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --check
-  # 2. 적용 — 사전 점검이 막으면 적용하지 않는다
-  curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-reset.sh | bash -s go --apply
-  ```
+```shell
+# 1. 분석만 — 아무것도 바꾸지 않는다
+curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash -s -- --check
+# 2. 계획을 보여 주고 확인받은 뒤 적용 (터미널에서 묻는다 — 터미널이 아니면 계획만 보여 준다)
+curl -fsSL https://raw.githubusercontent.com/socoolbear/dotfiles/master/scripts/harness-rebuild | bash -s -- --apply
+```
 
 - Claude Code 에서는 세션에 시키지 않고 사용자가 프롬프트에 `!` 를 붙여 칩니다 — 세션의 Bash 도구로 치면 안전 훅 (cc-safety-net `analysis.dynamic-shell-source`) 이 내려받은 스크립트 실행을 막습니다 (파이프 · 파일로 받아 실행 모두). `!` 로 친 출력은 대화에 그대로 들어오므로 끝의 요약을 세션이 바로 읽습니다
-- 두 줄이 하는 일: `git fetch` → 원격 기본 브랜치 (`origin/master`) 의 스크립트로 사전 점검 (`apply --dry-run` — 명령 · node · 로그인 · 원격 접근 · 미커밋 변경) 결과를 보여 줌 → 막히면 적용하지 않고 이유와 다음 할 일을 냄 → `--check` 는 여기서 멈춤 · `--apply` 는 경고가 있어도 묻지 않고 적용 (백업 → 적용 → 적용 뒤 점검 `machine.sh` · `doctor.sh` → 사람이 볼 항목) → 결과 요약 (장비 · 대상 · 적용한 커밋 (적용하지 않았으면 대상 커밋 줄에 이 장비의 지금 커밋) · 지울 것 · 사전 점검 · 점검 결과 · 사람이 볼 항목 · 실패면 이어서 / 되돌리기) 을 `~/.local/state/harness-reset/report-<시각>.md` 에 남기고 클립보드에 넣고, 끝에 표준출력으로도 냄 — 메인 세션에 그대로 붙여 넣습니다
-- 선택지 없이 `bash -s go` 로 치면 터미널에서 사전 점검 뒤 "적용할까요? [y/N]" 을 한 번 묻습니다 (경고도 이 질문 하나로)
-- 결과 요약 맨 앞의 「지울 것 — 이 장비에 실제로 있는 것」 은 지울 목록 가운데 이 장비에 지금 있는 것 (지킨 것은 뺌) 을 종류별 (플러그인 · 마켓플레이스 · MCP · 스킬 · 경로) 로, `~/.config/claude/harness-keep` 에 그대로 적을 수 있는 이름으로 보입니다 (없으면 "없음")
-- 장비마다 업무가 달라 하네스 세부 (그 장비에만 깐 플러그인 · 손으로 넣은 설정 · 개인 규칙 · 스킬) 가 다를 수 있어, 사전 점검이 「이 장비에만 있는 것」 을 알립니다 — 그대로 둠 (목록 밖 플러그인 · 마켓플레이스 · MCP · `rules/` 의 workstyle 밖 파일 · 사용자 스킬 · 에이전트 · 명령 · `settings.local.json`) · 딸려 지워짐 (지울 마켓플레이스에서 깐 목록 밖 플러그인 · 회사 workspace 와 이름만 같은 스킬 등) · `make sync` 가 바꿀 것 (링크로 바뀌는 실파일 · 실폴더 · 다른 곳 링크 · 손으로 고친 plist) · settings 키 차이 (값은 쓰지 않음) · 앞선 저장소. dotfiles 에 원격에 없는 로컬 커밋이 있으면 막습니다
-- 다른 장비 절차
-  1. `go --check` 를 쳐서 점검 요약을 봅니다 — 아무것도 바꾸지 않습니다
-  2. 요약 (출력 끝 · 클립보드) 을 메인 세션에 붙여 넣으면 「지울 것」 · 「이 장비에만 있는 것」 의 항목마다 정합니다: 남길 것은 `~/.config/claude/harness-keep` (모든 종류) 또는 `~/.config/claude/machine.json` (플러그인 · 마켓플레이스 — `enabledPlugins` 에 `true` 로 · `extraKnownMarketplaces` 에 선언) 에 적음 / 표준에 넣을 것은 repo (dotfiles · cc-marketplace) 에 커밋 / 버릴 것은 그대로 둠
-  3. 괜찮으면 `go --apply`
-- `~/.config/claude/harness-keep` 은 이 스크립트만 읽는 장비 로컬 지킬 목록입니다 (Claude Code 는 읽지 않음). 한 줄에 이름 하나 (`#` 뒤는 주석, 빈 줄 · 앞뒤 공백 무시) 를 「지울 것」 에 나온 꼴 그대로 적으면 모든 지울 목록 (플러그인 · 마켓플레이스 · MCP · 스킬 · 경로 · 링크) 에서 빠집니다 — 플러그인은 `이름@마켓플레이스` (그 마켓플레이스도 함께 지킴), 경로는 `~/…`, 스킬은 이름. 마켓플레이스만 적으면 지울 목록에 적힌 그 마켓플레이스의 플러그인은 따로 적어야 남습니다. 파일이 없으면 지키는 것 없이 갑니다. machine.json 의 지킴은 그대로 돕니다
-- 백업 (`~/backup_dotfiles/harness-<날짜>-<시각>-<장비>.tar.gz`) 은 실행마다 새로 만들고 `make sync` 가 링크로 바꾸거나 덮어쓸 실파일 · 실폴더 · plist 도 담습니다. 옛 하네스로 되돌릴 때는 가장 오래된 archive 를 씁니다 (실패 때 안내에 나옴)
-- 다시 쳐도 남은 것만 하고 (할 일이 없으면 점검만), 실패하면 원인을 고친 뒤 `go --apply` 를 다시 칩니다. 단계를 따로 돌리려면 `bash ~/.dotfiles/scripts/harness-reset.sh apply [--dry-run] [--yes]` · `rollback <archive>` (`--help`)
-- taskspace 워크스페이스 (`~/code/personal` · 회사 workspace 와 그 아래) 는 점검만 하고 반영은 하지 않습니다 — 반영이 남았다고 나오면 그 워크스페이스에서 세션을 열어 taskspace upgrade
+- 부트스트랩 (`scripts/harness-rebuild`) 이 하는 일: `claude plugin marketplace add https://github.com/socoolbear/cc-marketplace.git --scope user` 로 마켓플레이스 등록 → `claude plugin install harness-rebuild@socoolbear-cc-marketplace --scope user` 로 플러그인 설치 → 설치된 플러그인의 `skills/harness-rebuild/scripts/` 폴더(`harness-rebuild.sh` · `lib/`)를 임시 폴더로 복사해 그 안의 `harness-rebuild.sh` 를 실행. 플러그인을 다시 설치하거나 걷어내도 실행 중인 사본이 사라지지 않습니다
+- 인자: 없음 · `--check` 는 `analyze` (읽기만). `--apply` 는 `apply --dry-run` 으로 계획을 보여 주고 터미널에서 확인받은 뒤 `apply --yes` 를 실행합니다 (터미널이 아니면 계획만 보여 주고 적용하지 않습니다). `analyze` · `backup` · `apply [--dry-run] [--yes] [--archive FILE]` · `rollback ARCHIVE [--dry-run] [--yes]` 와 `--config FILE` · `--archive FILE` · `--dry-run` · `--yes` 는 플러그인에 그대로 전달합니다. `--help` 로 도움말을 봅니다
+- 이미 받은 저장소에서 직접: `bash ~/.dotfiles/scripts/harness-rebuild --check` · `bash ~/.dotfiles/scripts/harness-rebuild --apply` · `bash ~/.dotfiles/scripts/harness-rebuild rollback <archive>` (`bash ~/.dotfiles/scripts/harness-rebuild --help`)
+- 결과 · 상태 · 백업: 보고서 · 계획 · 로그는 `~/.local/state/harness-rebuild/`, 백업 archive 는 `~/backup_dotfiles/harness-rebuild-<날짜>-<시각>-<장비>.tar.gz` 에 남습니다. 옛 `~/.local/state/harness-reset/` 은 옛 기록으로 남겨 두고 새 동작은 읽지 않습니다. 되돌리기는 `rollback <archive>` 로 하고 `--dry-run` 으로 먼저 확인합니다
+- 장비별 설정 `~/.config/claude/harness-rebuild.json` (장비 로컬, dotfiles 밖 — 비공개 workspace 경로를 여기 적는다. 없으면 기본값):
 
-`make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치합니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).
+  ```json
+  {
+    "dotfiles_dir": "~/.dotfiles",
+    "sync_command": "make -C {dotfiles_dir} sync",
+    "workspace_dirs": ["~/code/personal"],
+    "keep_plugins": [],
+    "keep_marketplaces": [],
+    "keep_skills": [],
+    "keep_mcp": [],
+    "drop_mcp": [],
+    "drop_skills": [],
+    "post_apply": "",
+    "checks": [
+      "bash $HOME/.dotfiles/scripts/harness-post-checks.sh",
+      "bash $HOME/.dotfiles/scripts/workspace-refresh.sh $HOME/code/personal"
+    ]
+  }
+  ```
+
+  `sync_command` 는 apply 마지막에 부르는 dotfiles 동기화 명령입니다 (기본 `make -C {dotfiles_dir} sync` — `make sync` 가 심링크 · 플러그인 설치 · cc-safety-net 정책 파일 생성을 합니다). `post_apply` 는 적용 뒤 부를 명령 (문자열), `checks` 는 적용 뒤 검증 명령 목록 (배열) 입니다. 장비 점검은 `checks` 에 `bash $HOME/.dotfiles/scripts/harness-post-checks.sh` 를 넣습니다 — `machine.sh` · `doctor.sh` 를 돌려 FAIL · WARN 줄만 경고로 알리고, launchd 예약 작업 미등록이 보이면 `make -C $HOME/.dotfiles sync` 를 한 번 더 돌린 뒤 다시 점검합니다. workspace 후처리는 `bash $HOME/.dotfiles/scripts/workspace-refresh.sh <dir>...` (예: `$HOME/code/personal` — 여러 폴더를 넘길 수 있습니다) 를 `checks` 또는 `post_apply` 에 넣습니다 — 기본 브랜치에 있을 때만 `git pull --ff-only` 하고, 그 루트와 바로 아래 폴더의 taskspace 워크스페이스를 설치된 taskspace 플러그인으로 읽기만 점검해 남은 것을 경고로 알립니다. 두 스크립트 모두 점검 실패를 경고로만 알리고 exit 0 이라 `checks` 에 넣어도 적용을 멈추지 않습니다. `sync_command` 를 바꾸면 `make sync` 가 하는 cc-safety-net 정책 확인을 `post_apply` 에 `bash $HOME/.dotfiles/scripts/cc-safety-net-policy.sh` 로 넣습니다. `workspace_dirs` 는 분석 입력으로만 읽고 변형하지 않습니다. 장비별로 지킬 것 · 버릴 것은 여기의 `keep_*` · `drop_*` 와 `~/.config/claude/harness-keep` · `~/.config/claude/machine.json` · dotfiles `claude/settings.json` 을 함께 읽어 정합니다
+- `~/.config/claude/harness-keep` 은 장비 로컬 지킬 목록입니다 (한 줄에 이름 하나, `#` 뒤는 주석, 빈 줄 · 앞뒤 공백 무시). 모든 지울 목록 (플러그인 · 마켓플레이스 · MCP · 스킬 · 경로 · 링크) 에서 빠집니다 — 플러그인은 `이름@마켓플레이스` (그 마켓플레이스도 함께 지킴), 경로는 `~/…`, 스킬은 이름. 파일이 없으면 지키는 것 없이 갑니다. `~/.config/claude/machine.json` 의 `enabledPlugins` · `extraKnownMarketplaces` 와 dotfiles `claude/settings.json` 의 `enabledPlugins` · `extraKnownMarketplaces` 도 지킬 목록 · 원하는 상태로 읽습니다
+
+`make sync` 는 끝에서 `scripts/claude-plugins-sync.sh` 를 불러 공용 `settings.json` 에서 켠 플러그인 중 이 장비에 없는 것을 설치하고, `scripts/cc-safety-net-policy.sh` 로 `~/.cc-safety-net/policy.json` 을 확인 · 생성합니다 (`claude` · `jq` 가 없으면 건너뛰고 안내 — 설치 뒤 `make sync` 를 다시 실행).
 
 plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed `settings.json` 에 자동 기록되어 모든 장비에 동기화됩니다. 설정이 필요한 plugin 을 켜 두면 설정하지 않은 장비에서 MCP 연결 실패가 매 세션 나므로, 장비마다 다른 plugin (예: 회사 장비의 datadog) 은 공용 목록에 넣지 않고 `~/.config/claude/machine.json` 에서 켭니다 — `/plugin` 으로 켜면 공용 `settings.json` 이 바뀝니다. 자세한 사용법은 `claude/Readme.md`. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않습니다.
 

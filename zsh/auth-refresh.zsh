@@ -1,15 +1,17 @@
 # 아침 인증 묶음을 한 번에 갱신하는 일반 틀.
-# 1Password 값을 미리 갱신한 뒤 (1p-warmup), AWS SSO 와 ArgoCD 토큰이 만료됐을 때만 로그인하고
+# 1Password 값을 미리 갱신한 뒤 (1p-warmup), AWS SSO · ArgoCD · gom 토큰이 만료됐을 때만 로그인하고
+# HTTP MCP 서버 응답을 확인해 낡은 needs-auth 캐시를 지우고,
 # 로컬 설정에 적은 페이지를 기본 브라우저로 연다.
 # SSO 세션 이름은 ~/.aws/config 의 [sso-session …] 절에서 읽는다 (여기에 적지 않는다).
 # ArgoCD 서버 목록은 argocd 설정 (~/.config/argocd/config) 의 컨텍스트에서 읽는다.
-#   auth-refresh                 전부 (1p · sso = aws + argocd + browser)
-#   auth-refresh sso             만료가 빠른 로그인만 한 번에 (aws · argocd · browser)
+#   auth-refresh                 전부 (1p · sso = aws + argocd + gom + mcp + browser)
+#   auth-refresh sso             로그인 단계만 한 번에 (aws · argocd · gom · mcp · browser)
 #   auth-refresh -f              토큰이 살아 있어도 다시 로그인한다
-#   auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | browser)
-# 장비별 값 (URL · 단계 별칭) 은 저장소 밖 ~/.config/zsh/auth-refresh.local.zsh 에서 읽는다:
+#   auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | gom | mcp | browser)
+# 장비별 값 (URL · 단계 별칭 · MCP 서버) 은 저장소 밖 ~/.config/zsh/auth-refresh.local.zsh 에서 읽는다:
 #   AUTH_REFRESH_URLS=("https://example.invalid/…")
 #   AUTH_REFRESH_ALIASES=(portal:browser)   # 예전 단계 이름을 browser 로 이어 준다
+#   AUTH_REFRESH_MCP_SERVERS=("example-mcp=https://example.invalid/mcp")   # HTTP MCP 엔드포인트 점검 (이름=URL)
 # 시험: bash scripts/tests/auth-refresh.test.sh (가짜 명령 · 임시 HOME 으로만 돈다)
 
 auth-refresh() {
@@ -18,7 +20,7 @@ auth-refresh() {
     trap ':' INT
 
     local forceLogin=0 steps=0
-    local do1p=0 doAws=0 doArgocd=0 doBrowser=0
+    local do1p=0 doAws=0 doArgocd=0 doGom=0 doMcp=0 doBrowser=0
     local arg aliasEntry
     local -a aliasList
     (( ${+AUTH_REFRESH_ALIASES} )) && aliasList=("${AUTH_REFRESH_ALIASES[@]}")
@@ -30,25 +32,29 @@ auth-refresh() {
 
         case "${arg}" in
             -f) forceLogin=1 ;;
-            all) steps=$((steps + 1)); do1p=1; doAws=1; doArgocd=1; doBrowser=1 ;;
-            sso) steps=$((steps + 1)); doAws=1; doArgocd=1; doBrowser=1 ;;
+            all) steps=$((steps + 1)); do1p=1; doAws=1; doArgocd=1; doGom=1; doMcp=1; doBrowser=1 ;;
+            sso) steps=$((steps + 1)); doAws=1; doArgocd=1; doGom=1; doMcp=1; doBrowser=1 ;;
             1p) steps=$((steps + 1)); do1p=1 ;;
             aws) steps=$((steps + 1)); doAws=1 ;;
             argocd) steps=$((steps + 1)); doArgocd=1 ;;
+            gom) steps=$((steps + 1)); doGom=1 ;;
+            mcp) steps=$((steps + 1)); doMcp=1 ;;
             browser) steps=$((steps + 1)); doBrowser=1 ;;
             *)
-                echo "auth-refresh: 모르는 인자 '${arg}' — auth-refresh [-f] [all|sso|1p|aws|argocd|browser …]" >&2
+                echo "auth-refresh: 모르는 인자 '${arg}' — auth-refresh [-f] [all|sso|1p|aws|argocd|gom|mcp|browser …]" >&2
                 return 2
                 ;;
         esac
     done
-    (( steps == 0 )) && do1p=1 doAws=1 doArgocd=1 doBrowser=1
+    (( steps == 0 )) && do1p=1 doAws=1 doArgocd=1 doGom=1 doMcp=1 doBrowser=1
 
     local failed=0
-    local onePassword="실패" sso="실패" browser="실패"
+    local onePassword="실패" sso="실패" gomResult="실패" browser="실패"
     local ssoSession tokenFile expiresAt now
     local argocdFailed=0 argocdConfig result argocdDump
     local -a argocdLines
+    local gomExpires mcpEntry mcpName mcpUrl mcpBody mcpCurlOk mcpCache mcpResult
+    local -a mcpServers mcpLines
     local -a browserUrls
     local url
 
@@ -125,6 +131,77 @@ PY
         (( argocdFailed )) && failed=1
     fi
 
+    if (( doGom )); then
+        # gom: expires_at (Unix epoch 초, 소수점 이하 있을 수 있음) 의 정수 부분을 지금 + 300초와 비교한다
+        if ! command -v gom >/dev/null 2>&1; then
+            gomResult="실패 (gom 명령 없음)"
+        else
+            gomExpires="$(gom auth whoami 2>/dev/null | jq -r '.expires_at // empty' 2>/dev/null)"
+            gomExpires="${gomExpires%%.*}"
+            now="$(date '+%s')"
+            if (( ! forceLogin )) && [[ "${gomExpires}" =~ ^[0-9]+$ ]] && (( gomExpires > now + 300 )); then
+                gomResult="건너뜀 (토큰이 아직 유효)"
+            elif gom init; then
+                gomResult="성공"
+            else
+                gomResult="실패"
+            fi
+        fi
+        [[ "${gomResult}" == 실패* ]] && failed=1
+    fi
+
+    if (( doMcp )); then
+        # HTTP MCP 서버 (이름=URL) 마다 initialize 요청을 보내 응답에 result 가 있는지 본다. 인증은 하지 않는다
+        (( ${+AUTH_REFRESH_MCP_SERVERS} )) && mcpServers=("${AUTH_REFRESH_MCP_SERVERS[@]}")
+        if (( ${#mcpServers[@]} == 0 )); then
+            mcpLines+=("  MCP 연결: 건너뜀 (로컬 설정에 AUTH_REFRESH_MCP_SERVERS 없음)")
+        else
+            mcpCache="${HOME}/.claude/mcp-needs-auth-cache.json"
+            for mcpEntry in "${mcpServers[@]}"; do
+                mcpName="${mcpEntry%%=*}"
+                mcpUrl="${mcpEntry#*=}"
+                if mcpBody="$(curl -sS -m 10 -X POST "${mcpUrl}" \
+                    -H 'Content-Type: application/json' \
+                    -H 'Accept: application/json, text/event-stream' \
+                    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"auth-refresh","version":"1"}}}')"; then
+                    mcpCurlOk=1
+                else
+                    mcpCurlOk=0
+                fi
+                if (( mcpCurlOk )) && [[ "${mcpBody}" == *'"result"'* ]]; then
+                    mcpResult="성공"
+                    # 낡은 needs-auth 캐시 키가 있으면 지운다 (오류는 조용히 넘김)
+                    if [[ -f "${mcpCache}" ]] && python3 - "${mcpCache}" "${mcpName}" 2>/dev/null <<'PY'
+import json, sys
+
+path, name = sys.argv[1], sys.argv[2]
+try:
+    with open(path, encoding='utf-8') as cache_file:
+        data = json.load(cache_file)
+except Exception:
+    sys.exit(1)
+if not isinstance(data, dict) or name not in data:
+    sys.exit(1)
+del data[name]
+try:
+    with open(path, 'w', encoding='utf-8') as cache_file:
+        json.dump(data, cache_file, indent=2)
+        cache_file.write('\n')
+except Exception:
+    sys.exit(1)
+PY
+                    then
+                        mcpResult="성공 (needs-auth 캐시 정리)"
+                    fi
+                else
+                    mcpResult="실패"
+                    failed=1
+                fi
+                mcpLines+=("  MCP 연결 (${mcpName}): ${mcpResult}")
+            done
+        fi
+    fi
+
     if (( doBrowser )); then
         # 브라우저 페이지는 열기만 한다 (로그인은 브라우저에서 사람이 한다). 사람이 하는 일이라 맨 끝에 둔다
         (( ${+AUTH_REFRESH_URLS} )) && browserUrls=("${AUTH_REFRESH_URLS[@]}")
@@ -147,12 +224,14 @@ PY
     (( do1p )) && echo "  1Password 값 미리 갱신: ${onePassword}"
     (( doAws )) && echo "  AWS SSO 로그인: ${sso}"
     (( doArgocd )) && printf '%s\n' "${argocdLines[@]}"
+    (( doGom )) && echo "  gom 로그인: ${gomResult}"
+    (( doMcp )) && printf '%s\n' "${mcpLines[@]}"
     (( doBrowser )) && echo "  브라우저 페이지 열기: ${browser}"
 
     (( failed == 0 ))
 }
 
-# 장비별 로컬 설정 (저장소 밖) — URL · 단계 별칭. 없으면 브라우저 단계는 건너뛴다
+# 장비별 로컬 설정 (저장소 밖) — URL · 단계 별칭 · MCP 서버. 없으면 브라우저 · mcp 단계는 건너뛴다
 if [[ -r "${HOME}/.config/zsh/auth-refresh.local.zsh" ]]; then
     source "${HOME}/.config/zsh/auth-refresh.local.zsh"
 fi

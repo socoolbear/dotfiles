@@ -18,7 +18,7 @@ make brew-cleanup        # Brewfile 에 없는 패키지 출력 (dry-run)
 make brew-cleanup-force  # Brewfile 에 없는 패키지 실제 제거
 make brew-scheduled-update     # Homebrew 예약 갱신을 지금 즉시 실행 (예약 대기 없이)
 make brew-scheduled-update-log # 예약 갱신 최근 로그 확인
-make machine-check     # 주 1회 장비 점검 (launchd, dotfiles-doctor 의 machine.sh) 을 지금 즉시 실행 — 정해진 두 가지 (예약 작업 등록 · 자동 갱신 다시 돌리기) 는 고치고, 고친 것 · 직접 확인할 것이 있으면 메일
+make machine-check     # 주 1회 장비 점검을 지금 즉시 실행 — machine.sh · doctor.sh --device-only · analyze 진단, 정해진 두 가지는 고치고 결과를 메일 (보고서: ~/.local/state/dotfiles-machine-check/)
 make machine-check-log # 장비 점검 최근 로그 확인
 make auto-update       # dotfiles · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음
 make auto-update-log   # 자동 갱신 상태 (대상별 최신 / 받음 / 확인할 것과 상세) 와 최근 로그 확인
@@ -29,6 +29,7 @@ make macos       # macOS 시스템 기본값 (macos/defaults.sh)
 make sleepguard  # 잠자기 방지 셋업 (sudoers 룰 + SwiftBar 폴더 지정, sudo 필요 · 새 장비 1회)
 make bootstrap   # 1-shot 부트스트랩 (Xcode CLT, Homebrew 설치 포함)
 make clean       # 심볼릭 링크 제거
+make test        # dotfiles 스크립트 시험 (scripts/tests/*.test.sh)
 make backup      # 호스트 로컬 데이터 백업 (~/backup_dotfiles/)
 make help        # 명령어 목록 출력
 ```
@@ -56,3 +57,4 @@ make help        # 명령어 목록 출력
 - [ ] 새로운 심볼릭 링크 추가 시 `make clean` 에도 대응 줄을 추가했는가?
 - [ ] launchd 예약 작업은 `launchd/` 에 틀 (`@HOME@/.local/bin/<이름>` 직접 실행) 만 두었는가? (`make sync` 가 만들고 걸며, 틀을 지우면 내리고 치운다 — `docs/architecture.md`)
 - [ ] 기존 심볼릭 링크가 영향받지 않았는가?
+- [ ] 점검 스크립트를 바꿨으면 `make test` 와 `bash .claude/skills/dotfiles-doctor/scripts/doctor.sh --repo-only` 가 통과하는가? (주 1회 장비 점검은 launchd 가 `scripts/machine-check-scheduled.sh` 를 돌리고 보고서는 `~/.local/state/dotfiles-machine-check/` 에 남는다)

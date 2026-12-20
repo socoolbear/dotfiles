@@ -6,12 +6,48 @@
 # --repo-only: 저장소 안의 내용만으로 판정되는 점검만 돈다 (GitHub Actions 용 — .github/workflows/check.yml).
 #   건너뛰는 것: 장비에 놓인 링크 (1 · 2절의 $HOME 쪽), ~/.claude 쪽 파일, Claude Code 버전, 금지어 (목록이 저장소 밖 비공개 파일이라 CI 에 없다).
 #   gitleaks 가 없으면 WARN 이 아니라 FAIL 이다 — CI 에서 비밀키 점검이 조용히 빠지지 않게.
+# --device-only: 장비에 놓인 것에 의존하는 점검만 돈다 (주 1회 장비 점검용 — scripts/machine-check-scheduled.sh).
+#   도는 것: 1절 Makefile 링크 매핑과 ~/ 링크, 2절 끊긴 링크, 4절 settings.json 훅 스크립트, 6절 Claude Code 버전.
+#   건너뛰는 것: 3절 문법 · 5절 문서 경로 · 5-1절 frontmatter · 7절 저장소 구성 · 8절 gitleaks · 금지어 · 개인정보 형식 (CI · 수동 전체 doctor.sh · harness-post-checks.sh 소관).
 #
 # set -e 를 쓰지 않는 이유: 점검 하나가 실패해도 나머지 점검을 끝까지 돌려야 한다.
 set -uo pipefail
 
 repo_only=0
-[[ "${1:-}" == "--repo-only" ]] && repo_only=1
+device_only=0
+
+usage() {
+  cat <<'EOF'
+사용: doctor.sh [--repo-only | --device-only]
+
+  --repo-only    저장소 안의 내용만으로 판정되는 점검만 돈다 (CI 용)
+  --device-only  장비에 놓인 것에 의존하는 점검만 돈다 (1 · 2 · 4 · 6절)
+  -h | --help    이 도움말
+EOF
+}
+
+while (( $# > 0 )); do
+  case "$1" in
+    --repo-only) repo_only=1 ;;
+    --device-only) device_only=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "doctor.sh: 알 수 없는 인자: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+if (( repo_only && device_only )); then
+  echo "doctor.sh: --repo-only 와 --device-only 는 함께 쓸 수 없습니다" >&2
+  usage >&2
+  exit 2
+fi
 
 DOTFILES="${DOTFILES:-${HOME}/.dotfiles}"
 GITLEAKS_CONFIG_FILE="$(cd "$(dirname "$0")" && pwd)/gitleaks.toml"   # cd 전에 이 스크립트 위치 기준으로 잡는다
@@ -77,32 +113,36 @@ done < <(printf '%s\n' "${link_parents}" | grep -v '^$' | sort -u)
 # --- 3. 문법 ---
 echo "## 3. 문법"
 
-while IFS= read -r f; do
-  bash -n "${f}" 2>/dev/null || fail "bash 문법 오류: ${f}"
-done < <(git ls-files '*.sh')
+if (( device_only )); then
+  info "저장소 문법 — --device-only 에서 건너뜀 (CI · 수동 전체 doctor.sh 소관)"
+else
+  while IFS= read -r f; do
+    bash -n "${f}" 2>/dev/null || fail "bash 문법 오류: ${f}"
+  done < <(git ls-files '*.sh')
 
-while IFS= read -r f; do
-  jq empty "${f}" 2>/dev/null || fail "JSON 문법 오류: ${f}"
-done < <(git ls-files '*.json')
+  while IFS= read -r f; do
+    jq empty "${f}" 2>/dev/null || fail "JSON 문법 오류: ${f}"
+  done < <(git ls-files '*.json')
 
-# 셸·git·plist 설정은 읽히는지만 본다 (깨진 설정이 push 되면 다른 장비의 새 터미널이 오류로 열린다)
-zsh -n zsh/zshrc 2>/dev/null || fail "zsh 문법 오류: zsh/zshrc"
-git config -f git/gitconfig --list >/dev/null 2>&1 || fail "git 설정 파싱 오류: git/gitconfig"
+  # 셸·git·plist 설정은 읽히는지만 본다 (깨진 설정이 push 되면 다른 장비의 새 터미널이 오류로 열린다)
+  zsh -n zsh/zshrc 2>/dev/null || fail "zsh 문법 오류: zsh/zshrc"
+  git config -f git/gitconfig --list >/dev/null 2>&1 || fail "git 설정 파싱 오류: git/gitconfig"
 
-# plutil 이 없는 곳 (Linux CI) 에서는 python 의 plistlib 로 읽는다
-lint_plist() {
-  if command -v plutil >/dev/null 2>&1; then
-    plutil -lint "${1}" >/dev/null 2>&1
-  else
-    python3 -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' "${1}" >/dev/null 2>&1
-  fi
-}
+  # plutil 이 없는 곳 (Linux CI) 에서는 python 의 plistlib 로 읽는다
+  lint_plist() {
+    if command -v plutil >/dev/null 2>&1; then
+      plutil -lint "${1}" >/dev/null 2>&1
+    else
+      python3 -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' "${1}" >/dev/null 2>&1
+    fi
+  }
 
-while IFS= read -r f; do
-  lint_plist "${f}" || fail "plist 문법 오류: ${f}"
-done < <(git ls-files '*.plist')
+  while IFS= read -r f; do
+    lint_plist "${f}" || fail "plist 문법 오류: ${f}"
+  done < <(git ls-files '*.plist')
 
-make -n sync >/dev/null 2>&1 || fail "make -n sync 실패"
+  make -n sync >/dev/null 2>&1 || fail "make -n sync 실패"
+fi
 
 # --- 4. settings.json 훅·상태줄이 부르는 스크립트가 있는가 ---
 echo "## 4. Claude 훅 스크립트"
@@ -122,39 +162,47 @@ done < <(jq -r '.. | .command? // empty' claude/settings.json | grep -oE '~/\.cl
 # 상대 경로는 저장소 루트 · claude/ · 문서 자신의 디렉토리 중 하나에 있으면 통과.
 echo "## 5. 문서 속 경로"
 
-while IFS= read -r doc; do
-  doc_dir=$(dirname "${doc}")
+if (( device_only )); then
+  info "문서 속 경로 — --device-only 에서 건너뜀 (CI · 수동 전체 doctor.sh 소관)"
+else
+  while IFS= read -r doc; do
+    doc_dir=$(dirname "${doc}")
 
-  while IFS= read -r ref; do
-    path="${ref#@}"
-    path="${path%%#*}"
+    while IFS= read -r ref; do
+      path="${ref#@}"
+      path="${path%%#*}"
 
-    [[ "${path}" =~ [\<\*\{\$] ]] && continue
-    [[ "${path}" =~ ^(\.claude|\.prompts|harness)/ ]] && continue
+      [[ "${path}" =~ [\<\*\{\$] ]] && continue
+      [[ "${path}" =~ ^(\.claude|\.prompts|harness)/ ]] && continue
 
-    [[ "${path}" == */* ]] || continue
+      [[ "${path}" == */* ]] || continue
 
-    if [[ "${path}" == "~/"* ]]; then
-      (( repo_only )) && continue
-      [[ "${path}" =~ ^~/\.claude/scripts/ ]] || continue
-      [[ -e "${HOME}/${path#\~/}" ]] || warn "${doc}: \`${ref}\` 없음"
-      continue
-    fi
+      if [[ "${path}" == "~/"* ]]; then
+        (( repo_only )) && continue
+        [[ "${path}" =~ ^~/\.claude/scripts/ ]] || continue
+        [[ -e "${HOME}/${path#\~/}" ]] || warn "${doc}: \`${ref}\` 없음"
+        continue
+      fi
 
-    [[ -e "${path}" || -e "claude/${path}" || -e "${doc_dir}/${path}" ]] || warn "${doc}: \`${ref}\` 없음"
-  done < <(grep -oE '`@?~?/?[A-Za-z0-9._/-]+\.(md|sh|json|toml|plist)`' "${doc}" | tr -d '`' | sort -u)
-done < <(git ls-files 'AGENTS.md' 'docs/*.md' 'claude/*.md' 'claude/**/*.md' '.claude/skills/**/*.md')
+      [[ -e "${path}" || -e "claude/${path}" || -e "${doc_dir}/${path}" ]] || warn "${doc}: \`${ref}\` 없음"
+    done < <(grep -oE '`@?~?/?[A-Za-z0-9._/-]+\.(md|sh|json|toml|plist)`' "${doc}" | tr -d '`' | sort -u)
+  done < <(git ls-files 'AGENTS.md' 'docs/*.md' 'claude/*.md' 'claude/**/*.md' '.claude/skills/**/*.md')
+fi
 
 # --- 5-1. 스킬·에이전트·명령 정의의 frontmatter (name · description) ---
 echo "## 5-1. 정의 파일 frontmatter"
 
-while IFS= read -r def; do
-  head -1 "${def}" | grep -qx -- '---' || { fail "frontmatter 없음: ${def}"; continue; }
-  [[ $(grep -cx -- '---' "${def}") -ge 2 ]] || { fail "frontmatter 를 닫는 --- 없음: ${def}"; continue; }
-  front=$(awk 'NR == 1 { next } /^---$/ { exit } { print }' "${def}")
-  grep -qE '^description:[[:space:]]*[^[:space:]]' <<< "${front}" || fail "description 없음 또는 빈 값: ${def}"
-  [[ "${def}" == */commands/* ]] || grep -q '^name:' <<< "${front}" || fail "name 없음: ${def}"
-done < <(git ls-files --cached --others --exclude-standard '.claude/skills/*/SKILL.md')
+if (( device_only )); then
+  info "정의 파일 frontmatter — --device-only 에서 건너뜀 (CI · 수동 전체 doctor.sh 소관)"
+else
+  while IFS= read -r def; do
+    head -1 "${def}" | grep -qx -- '---' || { fail "frontmatter 없음: ${def}"; continue; }
+    [[ $(grep -cx -- '---' "${def}") -ge 2 ]] || { fail "frontmatter 를 닫는 --- 없음: ${def}"; continue; }
+    front=$(awk 'NR == 1 { next } /^---$/ { exit } { print }' "${def}")
+    grep -qE '^description:[[:space:]]*[^[:space:]]' <<< "${front}" || fail "description 없음 또는 빈 값: ${def}"
+    [[ "${def}" == */commands/* ]] || grep -q '^name:' <<< "${front}" || fail "name 없음: ${def}"
+  done < <(git ls-files --cached --others --exclude-standard '.claude/skills/*/SKILL.md')
+fi
 
 # --- 6. 판단 재료: 현재 Claude Code 버전과 문서가 기준으로 삼은 버전 ---
 echo "## 6. 버전 기준"
@@ -172,6 +220,9 @@ fi
 # 새 디렉토리가 생겨도 이 스크립트는 고칠 필요가 없다. 표에 없는 디렉토리를 WARN 으로 올린다.
 echo "## 7. 저장소 구성"
 
+if (( device_only )); then
+  info "저장소 구성 — --device-only 에서 건너뜀 (CI · 수동 전체 doctor.sh 소관)"
+else
 structure="docs/structure.md"
 listed=$(awk '/^## 디렉토리 개요/{on=1; next} /^## /{on=0} on' "${structure}" \
   | grep -oE '^\| `[^`]+/`' | sed -E 's/^\| `//; s/\/`$//' | sort -u)
@@ -214,6 +265,7 @@ if [[ -n "${last_run}" ]]; then
 else
   info "이전 doctor 실행 커밋 없음 — 전체를 같은 깊이로 점검"
 fi
+fi
 
 # --- 8. 민감 정보: 공개 저장소에 비밀키·개인정보·회사/사람 이름이 들어갔는가 ---
 # 작업 트리 (미커밋·미추적 포함) 와 git 이력 (커밋 메시지·작성자 포함) 을 본다.
@@ -224,6 +276,9 @@ fi
 # --exit-code 3 은 비밀키 발견, 그 밖의 0 아닌 값은 gitleaks 자체 오류 (설정 파일 등) — 섞으면 설정이 깨졌을 때 매 세션 거짓 경보가 난다.
 echo "## 8. 민감 정보"
 
+if (( device_only )); then
+  info "민감 정보 (gitleaks · 금지어 · 개인정보 형식) — --device-only 에서 건너뜀 (CI · 수동 전체 doctor.sh 소관)"
+else
 sensitive_words="${XDG_CONFIG_HOME:-${HOME}/.config}/dotfiles/sensitive-words"
 
 print_worktree() {
@@ -273,6 +328,7 @@ fi
 while IFS= read -r hit; do
   warn "개인정보 형식: ${hit:0:160}"
 done < <(git grep -I -n -E --untracked '01[016789]-?[0-9]{3,4}-?[0-9]{4}|[0-9]{6}-[1-4][0-9]{6}' 2>/dev/null)
+fi
 
 echo
 echo "FAIL ${fail_count}건"

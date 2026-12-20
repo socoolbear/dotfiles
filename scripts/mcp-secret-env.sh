@@ -509,6 +509,13 @@ warmCaches() {
   fi
 }
 
+# 인자: epoch 초. GNU date (-d) 와 BSD date (-r) 어느 쪽에서도 같은 표시
+formatEpoch() {
+  local epoch="${1}"
+
+  date -d "@${epoch}" '+%Y-%m-%d %H:%M' 2>/dev/null || date -r "${epoch}" '+%Y-%m-%d %H:%M' 2>/dev/null
+}
+
 describeExpiry() {
   local savedAt="${1}"
   local now="${2}"
@@ -531,7 +538,7 @@ describeExpiry() {
     return 0
   fi
 
-  echo "남은 $(( remaining / 86400 ))일 $(( remaining % 86400 / 3600 ))시간 $(( remaining % 3600 / 60 ))분 · 만료 $(date -r "$(( now + remaining ))" '+%Y-%m-%d %H:%M')"
+  echo "남은 $(( remaining / 86400 ))일 $(( remaining % 86400 / 3600 ))시간 $(( remaining % 3600 / 60 ))분 · 만료 $(formatEpoch "$(( now + remaining ))")"
 }
 
 showStatus() {

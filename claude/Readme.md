@@ -27,6 +27,11 @@
   - `claude` 를 직접 띄우거나 IDE 에서 띄우면 적용되지 않는다. `~/.claude/settings.local.json` 은 사용자 수준에서 읽히지 않으므로 쓰지 않는다 (2.1.310 시험)
   - 하네스 재구성: `harness-rebuild` 플러그인의 `apply` 는 여기서 켠 플러그인 (`enabledPlugins` 가 `true`) 과 선언한 마켓플레이스 (`extraKnownMarketplaces`, 켠 플러그인의 마켓플레이스 포함) 를 지울 목록에서 뺀다 — 이 장비에만 둘 플러그인은 여기 적는다. datadog 처럼 지울 목록과 겹치면 여기가 이긴다. MCP · 스킬 · 경로까지 지키려면 `~/.config/claude/harness-keep` (이 플러그인이 읽는 장비 로컬 지킬 목록 — 한 줄에 이름 하나, 모든 지울 목록에서 뺀다) 또는 `~/.config/claude/harness-rebuild.json` 의 `keep_*` · `drop_*` 에 적는다 (`docs/setup.md` 「Claude」)
 
+## 점검과 시험
+- 주 1회 장비 점검 (launchd 월요일 14:00, `scripts/machine-check-scheduled.sh`) 은 `machine.sh` → 고치기(고치면 `machine.sh` 만 재실행) → `doctor.sh --device-only` → 설치된 `harness-rebuild analyze --usage --json` 진단 순으로 돈다. analyze 의 휴리스틱은 진단 데이터로만 보고서에 들어가고 메일 트리거가 아니다
+- 보고서: `~/.local/state/dotfiles-machine-check/{report.json,report.md,last-run}` (디렉토리 700 · 파일 600). 메일 발송 실패 표시는 같은 폴더의 `mail-failed`. 로그: `~/Library/Logs/dotfiles-machine-check.log` (`make machine-check-log`)
+- 저장소 점검은 CI `check.yml` 이 `doctor.sh --repo-only` 와 스크립트 시험 (`scripts/tests/*.test.sh`) 을 push · PR · 주 1회 돌린다. 로컬 시험은 `make test` (모두 가짜 HOME · 가짜 명령 — 실제 Gmail · 장비 설정은 건드리지 않음)
+
 ## 파괴적 명령 가드 — cc-safety-net 시험 (2026-11-21 ~ 11-28)
 - 권한 확인 없이 뜨는 세션에서 `rm -rf` · `git reset --hard` · force push · `git clean -f` · `git branch -D` · `git checkout --` · `find -delete` · `curl | bash` 를 PreToolUse 훅으로 막는다. 플러그인 `cc-safety-net@cc-marketplace` (kenryu42/cc-marketplace, 검토한 판에 머물게 `autoUpdate: false` — 검토한 판은 v2.8.1 · v2.9.1 · v2.9.2. 먼저 깐 장비는 2.8.1 에 머물고, 2026-12-07 ~ 08 에 새로 등록한 장비는 2.9.1, 12-08 뒤에 새로 등록한 장비는 2.9.2 가 깔린다). 임시 폴더 아래 `rm -rf`, `--force-with-lease`, `git worktree remove` (--force 없이) 는 통과한다
 - 고른 이유: destructive_command_guard 는 라이선스가 Anthropic 과 그 대리인의 실행·분석을 금지하고, 설치 스크립트가 바이너리를 받아 `settings.json` · `.zshrc` 를 고친다. cc-safety-net 은 MIT, 의존성 없는 node 번들이고 네트워크를 쓰지 않으며, 훅이 쓰는 파일은 `~/.cc-safety-net/` 뿐이다. 분석 중 오류가 나면 막는다 (fail-closed)

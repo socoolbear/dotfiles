@@ -13,6 +13,10 @@ LOGS="${ROOT}/logs"
 OUT="${ROOT}/out"
 STATE="${ROOT}/state/mcp-secret-env"
 LOCK_FILE="${STATE}/op.lockfile"
+# macOS 의 BSD lockf — Linux CI 에는 없다. 없으면 잠금을 쓰는 절은 건너뛴다 (macOS 시험은 그대로 돈다)
+LOCKF_BIN="/usr/bin/lockf"
+HAVE_LOCKF=0
+[[ -x "${LOCKF_BIN}" ]] && HAVE_LOCKF=1
 BASE_PATH="${ROOT}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 passCount=0
@@ -288,7 +292,16 @@ runScriptDirect() {
 
 # 터미널 (pty) 을 붙여 돈다 — 표준 출력과 오류 출력이 한데 섞여 나오고, \r 과 표준 입력 끝 표시 (^D) 는 지운다
 runScriptTty() {
-  script -q /dev/null /usr/bin/env -i "${baseEnv[@]}" MCP_LAZY_CHILD=1 "${TEST_BASH}" "${SCRIPT}" "$@" < /dev/null \
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    script -q /dev/null /usr/bin/env -i "${baseEnv[@]}" MCP_LAZY_CHILD=1 "${TEST_BASH}" "${SCRIPT}" "$@" < /dev/null \
+      | tr -d '\r\004' | sed 's/\^D//g'
+    return
+  fi
+
+  # util-linux script (Linux CI): -c 명령 문자열 · -e 종료 코드 전달
+  local tty_command
+  printf -v tty_command '%q ' /usr/bin/env -i "${baseEnv[@]}" MCP_LAZY_CHILD=1 "${TEST_BASH}" "${SCRIPT}" "$@"
+  script -q -e -c "${tty_command}" /dev/null < /dev/null \
     | tr -d '\r\004' | sed 's/\^D//g'
 }
 
@@ -407,7 +420,7 @@ lockHeld() {
   local exitCode=0
 
   [[ -f "${LOCK_FILE}" ]] || return 1
-  /usr/bin/lockf -s -k -t 0 "${LOCK_FILE}" /usr/bin/true || exitCode=$?
+  "${LOCKF_BIN}" -s -k -t 0 "${LOCK_FILE}" /usr/bin/true || exitCode=$?
 
   (( exitCode == 75 ))
 }
@@ -428,7 +441,8 @@ waitForLockHeld() {
 
 # 잠금 파일이 있고 (op 를 잠금 안에서 불렀다) 지금은 아무도 쥐고 있지 않음
 lockReleased() {
-  [[ -f "${LOCK_FILE}" ]] && /usr/bin/lockf -s -k -t 0 "${LOCK_FILE}" /usr/bin/true
+  (( HAVE_LOCKF )) || return 0
+  [[ -f "${LOCK_FILE}" ]] && "${LOCKF_BIN}" -s -k -t 0 "${LOCK_FILE}" /usr/bin/true
 }
 
 descendantPids() {
@@ -569,6 +583,7 @@ assertTrue "정리가 20자리 시각 사본을 지움" lacksCache "${hugeRef}"
 # 2. 동시에 다섯이 같은 참조를 처음 꺼내도 op 는 한 번
 #--------------------------------------------------------------------------
 echo "2. 동시 호출 줄 세우기"
+if (( HAVE_LOCKF )); then
 resetWorld
 ref="op://Vault/shared/password"
 echo 2 > "${FAKE}/op-sleep"
@@ -597,11 +612,15 @@ done
 
 assertEq "다섯 모두 같은 값을 받음" 5 "${sameValues}"
 assertTrue "끝난 뒤 잠금이 풀려 있음" lockReleased
+else
+  echo "  skip  lockf 없음 (Linux) — 동시 호출 줄 세우기 건너뜀"
+fi
 
 #--------------------------------------------------------------------------
 # 3. 잠금을 쥔 쪽이 kill -9 로 죽으면 잠금이 저절로 풀려 다음 호출이 곧바로 op 를 부름
 #--------------------------------------------------------------------------
 echo "3. 쥔 쪽이 kill -9 로 죽음"
+if (( HAVE_LOCKF )); then
 resetWorld
 ref="op://Vault/killed/password"
 echo 30 > "${FAKE}/op-sleep"
@@ -623,11 +642,15 @@ assertEq "다음 호출이 값을 받음" "$(fakeValue "${ref}")" "$(cat "${OUT}
 assertEq "다음 호출이 op 를 부름 (누적 2번)" 2 "$(opCalls)"
 assertTrue "다음 호출이 곧바로 끝남 (${elapsed}초)" test "${elapsed}" -lt 10
 assertTrue "끝난 뒤 잠금이 풀려 있음" lockReleased
+else
+  echo "  skip  lockf 없음 (Linux) — kill -9 뒤 잠금 해제 건너뜀"
+fi
 
 #--------------------------------------------------------------------------
 # 4. 쥔 쪽의 op 가 실패하면 기다리던 호출은 op 없이 같이 실패, 그 뒤 새 호출은 op 를 부름
 #--------------------------------------------------------------------------
 echo "4. 실패 전파"
+if (( HAVE_LOCKF )); then
 resetWorld
 ref="op://Vault/cancelled/password"
 echo 2 > "${FAKE}/op-sleep"
@@ -662,15 +685,19 @@ runScript V "${ref}" -- /bin/sh -c 'printf "%s" "$V" > "$0"' "${OUT}/retry" || r
 assertEq "그 뒤 새 호출은 op 를 부름 (누적 2번)" 2 "$(opCalls)"
 assertEq "그 뒤 새 호출은 성공" "$(fakeValue "${ref}")" "$(cat "${OUT}/retry" 2>/dev/null)"
 assertTrue "끝난 뒤 잠금이 풀려 있음" lockReleased
+else
+  echo "  skip  lockf 없음 (Linux) — 실패 전파 건너뜀"
+fi
 
 #--------------------------------------------------------------------------
 # 4b. 잠금이 상한 동안 풀리지 않으면 경고 뒤 잠금 없이 진행
 #--------------------------------------------------------------------------
 echo "4b. 잠금 기다림 상한"
+if (( HAVE_LOCKF )); then
 resetWorld
 ref="op://Vault/blocked/password"
 mkdir -p "${STATE}"
-/usr/bin/lockf -k "${LOCK_FILE}" /bin/sleep 30 &
+"${LOCKF_BIN}" -k "${LOCK_FILE}" /bin/sleep 30 &
 blockerJob=$!
 assertTrue "다른 프로세스가 잠금을 쥠" waitForLockHeld
 blockerPids="${blockerJob} $(descendantPids "${blockerJob}")"
@@ -688,6 +715,9 @@ assertTrue "상한 초과: 막은 잠금 (30초) 보다 먼저 끝남 (${elapsed
 killAll "${blockerPids}"
 wait "${blockerJob}" 2>/dev/null || true
 blockerPids=""
+else
+  echo "  skip  lockf 없음 (Linux) — 잠금 기다림 상한 건너뜀"
+fi
 
 #--------------------------------------------------------------------------
 # 4c. lockf 가 없는 장비 — 잠금 없이 진행

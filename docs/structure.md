@@ -17,12 +17,12 @@
 | `npm/` | 글로벌 NPM 패키지 매니페스트 (`make npm` 이 사용) | — | ❌ (repo 내부 참조) |
 | `git/` | Git 설정 (alias / delta / include) | `~/.gitconfig`, `~/.gitignore_global` | ✅ |
 | `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 1시간마다 키체인 비밀값 사본 정리와 만료 임박 알림) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
-| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`harness-rebuild` 부트스트랩 · `cc-safety-net-policy.sh` · `harness-post-checks.sh` · `workspace-refresh.sh` · `claude-usage-scan.py` — Claude 사용량 집계), 스크립트 시험 (`tests/` — 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
+| `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`harness-rebuild` 부트스트랩 · `cc-safety-net-policy.sh` · `harness-post-checks.sh` · `workspace-refresh.sh` · `claude-usage-scan.py` — Claude 사용량 집계 참고 도구, 주기·정책 검사 아님), 스크립트 시험 (`tests/` — `make test` 와 CI `check.yml` 이 돌린다, 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
 | `mcp/` | MCP 서버 설정 파일 (dbhub 읽기 전용 설정) | `~/.config/dbhub/` | ✅ |
 | `macos/` | macOS 시스템 기본값 스크립트 (`defaults.sh`, `make macos` 가 실행) | — | ❌ (스크립트 직접 실행) |
 | `docs/` | 저장소 문서 (목록은 `AGENTS.md` 상세 가이드 표) | — | ❌ (문서 전용) |
 | `.claude/` | 프로젝트 로컬 Claude 설정 | 로컬 전용 | — |
-| `.github/` | GitHub Actions — 저장소 점검 (`check.yml` 이 `doctor.sh --repo-only` 를 push · PR · 주 1회 실행) | — | ❌ (GitHub 가 실행) |
+| `.github/` | GitHub Actions — 저장소 점검 (`check.yml` 이 `doctor.sh --repo-only` 와 스크립트 시험 `scripts/tests/*.test.sh` 를 push · PR · 주 1회 실행) | — | ❌ (GitHub 가 실행) |
 
 ## 심볼릭 링크 매핑 — 단일 파일
 
@@ -41,7 +41,7 @@
 | `mise/config.toml` | `~/.config/mise/config.toml` |
 | `atuin/config.toml` | `~/.config/atuin/config.toml` |
 | `scripts/brew-scheduled-update.sh` | `~/.local/bin/brew-scheduled-update` |
-| `scripts/machine-check-scheduled.sh` | `~/.local/bin/dotfiles-machine-check` *(주 1회 장비 점검 — launchd 가 부른다)* |
+| `scripts/machine-check-scheduled.sh` | `~/.local/bin/dotfiles-machine-check` *(주 1회 장비 점검 — launchd 가 부른다. `machine.sh` · `doctor.sh --device-only` · 설치된 `harness-rebuild analyze` 진단을 돌려 `~/.local/state/dotfiles-machine-check/` 에 보고서를 남긴다)* |
 | `scripts/dotfiles-auto-update.sh` | `~/.local/bin/dotfiles-auto-update` *(매일 자동 갱신 — launchd 와 메뉴 막대의 "지금 업데이트" 가 부른다)* |
 | `scripts/sleepguard-toggle.sh` | `~/.local/bin/sleepguard` |
 | `scripts/fable-pause.sh` | `~/.local/bin/fable` (Fable 쉼 스위치 — `fable off [기간]` · `on` · `status`) |

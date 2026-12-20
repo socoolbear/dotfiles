@@ -1,7 +1,7 @@
 .PHONY: all clean sync ohmyzsh ohmytmux backup brew brew-core brew-apps \
         brew-cleanup brew-cleanup-force brew-scheduled-update brew-scheduled-update-log \
         machine-check machine-check-log auto-update auto-update-log \
-        mise npm macos sleepguard bootstrap fresh update help
+        mise npm macos sleepguard bootstrap fresh update test help
 
 # Makefile 위치 기반 (cwd 와 독립) — make -C / -f 에서도 안전
 DOTFILES := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -40,6 +40,7 @@ help:
 	@echo "  [관리]"
 	@echo "    backup        호스트 로컬 데이터 백업 (~/backup_dotfiles/)"
 	@echo "    clean         심볼릭 링크 제거"
+	@echo "    test          dotfiles 스크립트 시험 (scripts/tests/*.test.sh)"
 	@echo "    help          본 도움말"
 
 #--------------------------------------------------------------------------
@@ -318,6 +319,16 @@ fresh: brew sync mise npm macos
 
 # 일상 동기화: brew + sync 만
 update: brew sync
+
+#--------------------------------------------------------------------------
+# test — dotfiles 스크립트 시험 (모두 가짜 HOME · 가짜 명령으로 돈다)
+#--------------------------------------------------------------------------
+
+test:
+	@for test_file in $(DOTFILES)/scripts/tests/*.test.sh; do \
+		echo "== $$(basename $$test_file)"; \
+		bash "$$test_file" || exit 1; \
+	done
 
 #--------------------------------------------------------------------------
 # backup — 호스트 로컬 데이터 백업 (~/backup_dotfiles/)

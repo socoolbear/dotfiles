@@ -193,7 +193,8 @@
     "sessions@socoolbear-cc-marketplace": true,
     "workstyle@socoolbear-cc-marketplace": true,
     "cc-safety-net@cc-marketplace": true,
-    "harness-rebuild@socoolbear-cc-marketplace": true
+    "harness-rebuild@socoolbear-cc-marketplace": true,
+    "harness-improve@socoolbear-cc-marketplace": true
   },
   "extraKnownMarketplaces": {
     "socoolbear-cc-marketplace": {

@@ -5,6 +5,7 @@ name: check
 # 문서 속 경로, 스킬 frontmatter, 저장소 구성 (docs/structure.md 표), gitleaks (작업 트리 + git 이력), 개인정보 형식.
 #
 # 장비를 보는 점검 (링크 · ~/.claude · 예약 작업 · MCP 설정) 은 launchd 의 주 1회 장비 점검 (make machine-check) 이 맡는다.
+# scripts/tests/*.test.sh 도 여기서 돌린다 (모두 가짜 HOME · 가짜 명령으로 돈다 — 실제 Gmail · 장비 설정은 건드리지 않는다).
 # 금지어 (회사 · 사람 이름) 점검은 목록이 저장소 밖 비공개 파일이라 여기서는 돌지 않는다 — git 이력에 남은 기준선도 그래서 CI 를 막지 않는다.
 # plist 는 python plistlib 로 읽으므로 macOS 러너 없이 ubuntu 로 충분하다.
 on:
@@ -27,10 +28,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # gitleaks 가 git 이력 전체를 본다
-      - name: 점검 도구 설치 (zsh · gitleaks)
+      - name: 점검 도구 설치 (zsh · jq · PyYAML · perl · gitleaks)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq zsh
+          sudo apt-get install -y -qq zsh jq python3-yaml perl make
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin gitleaks
           gitleaks version
@@ -38,3 +39,9 @@ jobs:
         env:
           DOTFILES: ${{ github.workspace }}
         run: bash .claude/skills/dotfiles-doctor/scripts/doctor.sh --repo-only
+      - name: dotfiles 스크립트 시험
+        run: |
+          for test_file in scripts/tests/*.test.sh; do
+            echo "== ${test_file}"
+            bash "${test_file}"
+          done

@@ -196,7 +196,11 @@
     "harness-rebuild@socoolbear-cc-marketplace": true,
     "harness-improve@socoolbear-cc-marketplace": true,
     "programming@socoolbear-cc-marketplace": true,
-    "project-harness@socoolbear-cc-marketplace": true
+    "project-harness@socoolbear-cc-marketplace": true,
+    "slack@claude-plugins-official": true,
+    "atlassian@claude-plugins-official": true,
+    "figma@claude-plugins-official": true,
+    "datadog@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "socoolbear-cc-marketplace": {
@@ -269,5 +273,13 @@
       "$defaults",
       "Source control: the employer's GitHub org (name kept out of this public file) and all repos under it — the user's work repos live there and are checked out as worktrees under the task workspace"
     ]
-  }
+  },
+  "deniedMcpServers": [
+    {
+      "serverUrl": "https://mcp.atlassian.com/v1/mcp"
+    },
+    {
+      "serverUrl": "https://mcp.datadoghq.com/v1/mcp?toolsets=all,visualizations"
+    }
+  ]
 }

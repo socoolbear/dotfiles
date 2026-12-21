@@ -14,6 +14,32 @@
     "defaultMode": "auto"
   },
   "model": "opus",
+  "deniedMcpServers": [
+    {
+      "serverUrl": "https://mcp.atlassian.com/v1/mcp"
+    },
+    {
+      "serverUrl": "https://mcp.datadoghq.com/v1/mcp?toolsets=all,visualizations"
+    },
+    {
+      "serverUrl": "https://mcp.linear.app/mcp"
+    },
+    {
+      "serverUrl": "https://mcp.asana.com/v2/mcp"
+    },
+    {
+      "serverUrl": "https://api.githubcopilot.com/mcp/"
+    },
+    {
+      "serverUrl": "https://mcp.pagerduty.com/mcp"
+    },
+    {
+      "serverName": "plugin:engineering:google calendar"
+    },
+    {
+      "serverName": "plugin:engineering:gmail"
+    }
+  ],
   "hooks": {
     "PreToolUse": [
       {
@@ -200,7 +226,8 @@
     "slack@claude-plugins-official": true,
     "atlassian@claude-plugins-official": true,
     "figma@claude-plugins-official": true,
-    "datadog@claude-plugins-official": true
+    "datadog@claude-plugins-official": true,
+    "notion@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "socoolbear-cc-marketplace": {
@@ -273,16 +300,5 @@
       "$defaults",
       "Source control: the employer's GitHub org (name kept out of this public file) and all repos under it — the user's work repos live there and are checked out as worktrees under the task workspace"
     ]
-  },
-  "deniedMcpServers": [
-    {
-      "serverUrl": "https://mcp.atlassian.com/v1/mcp"
-    },
-    {
-      "serverUrl": "https://mcp.datadoghq.com/v1/mcp?toolsets=all,visualizations"
-    },
-    {
-      "serverUrl": "https://mcp.linear.app/mcp"
-    }
-  ]
+  }
 }

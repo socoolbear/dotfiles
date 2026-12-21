@@ -38,6 +38,9 @@
     },
     {
       "serverName": "plugin:engineering:gmail"
+    },
+    {
+      "serverName": "claude.ai Notion"
     }
   ],
   "hooks": {

@@ -223,6 +223,18 @@ fi
 
 if [[ "${fable_paused_until}" =~ ^[0-9]+$ ]] && (( fable_paused_until > $(date +%s) )); then
   parts+=("${YELLOW}Fable쉼~$(date -r "${fable_paused_until}" '+%H:%M')${RESET}")
+else
+  # 12-2. boost (boost on — scripts/boost.sh) 가 켜져 있으면 끝나는 날짜 · 시각. 쉼이 먼저라 쉼이 꺼져 있을 때만 보인다
+  boost_file="${CLAUDE_BOOST_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/boost-until}"
+  boost_until=""
+
+  if [[ -r "${boost_file}" ]]; then
+    { IFS= read -r boost_until || true; } < "${boost_file}" 2>/dev/null || true
+  fi
+
+  if [[ "${boost_until}" =~ ^[0-9]+$ ]] && (( boost_until > $(date +%s) )); then
+    parts+=("${YELLOW}boost~$(date -r "${boost_until}" '+%m-%d %H:%M')${RESET}")
+  fi
 fi
 
 # 13. 세션 링크 — 세션을 띄운 쪽이 넣은 STATUSLINE_LINK_URL 이 먼저고, 없으면 세션 폴더에서 위로 올라가며 처음 만난

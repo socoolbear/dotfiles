@@ -20,6 +20,26 @@ set -euo pipefail
 readonly PAUSE_FILE="${CLAUDE_FABLE_PAUSE_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/fable-paused-until}"
 readonly DEFAULT_DURATION="5h"
 
+# 이 스크립트 (~/.local/bin 의 링크) 의 원본이 있는 폴더 — 링크를 끝까지 따라간다
+findScriptDir() {
+    local scriptPath="${BASH_SOURCE[0]}" linkTarget
+
+    while [[ -L "${scriptPath}" ]]; do
+        linkTarget=$(readlink "${scriptPath}")
+        [[ "${linkTarget}" == /* ]] || linkTarget="$(dirname "${scriptPath}")/${linkTarget}"
+        scriptPath="${linkTarget}"
+    done
+
+    (cd "$(dirname "${scriptPath}")" && pwd -P)
+}
+
+SCRIPT_DIR=$(findScriptDir)
+readonly SCRIPT_DIR
+
+# parseUntil · formatRemaining
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/switch-time.sh"
+
 usage() {
     echo "사용: fable off [기간 — 5h · 90m · 1h30m · 2d · 14:30, 기본 ${DEFAULT_DURATION}] | fable on | fable status" >&2
 }
@@ -37,57 +57,6 @@ pausedUntil() {
 
 pausedSource() {
     sed -n 2p "${PAUSE_FILE}" 2>/dev/null || true
-}
-
-# 기간 문자열 → 끝나는 epoch 초
-parseUntil() {
-    local spec=$1 now total=0 rest number unit
-
-    now=$(date +%s)
-
-    if [[ "${spec}" =~ ^([0-9]{1,2}):([0-9]{2})$ ]]; then
-        local target
-        target=$(date -j -f "%H:%M:%S" "${spec}:00" +%s 2>/dev/null) || return 1
-        (( target <= now )) && target=$(( target + 86400 ))
-        echo "${target}"
-        return 0
-    fi
-
-    [[ "${spec}" =~ ^[0-9]+$ ]] && spec="${spec}m"
-    [[ "${spec}" =~ ^([0-9]+[dhms])+$ ]] || return 1
-
-    rest="${spec}"
-    while [[ "${rest}" =~ ^([0-9]+)([dhms])(.*)$ ]]; do
-        number=${BASH_REMATCH[1]}
-        unit=${BASH_REMATCH[2]}
-        rest=${BASH_REMATCH[3]}
-
-        case "${unit}" in
-            d) total=$(( total + number * 86400 )) ;;
-            h) total=$(( total + number * 3600 )) ;;
-            m) total=$(( total + number * 60 )) ;;
-            s) total=$(( total + number )) ;;
-        esac
-    done
-
-    (( total > 0 )) || return 1
-    echo $(( now + total ))
-}
-
-formatRemaining() {
-    local seconds=$1
-    local hours=$(( seconds / 3600 )) mins=$(( (seconds % 3600 + 59) / 60 ))
-
-    if (( mins == 60 )); then
-        hours=$(( hours + 1 ))
-        mins=0
-    fi
-
-    if (( hours > 0 )); then
-        echo "${hours}h${mins}m"
-    else
-        echo "${mins}m"
-    fi
 }
 
 printStatus() {

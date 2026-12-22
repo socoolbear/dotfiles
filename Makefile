@@ -120,6 +120,7 @@ LINKS_SINGLE := \
     scripts/dotfiles-auto-update.sh:.local/bin/dotfiles-auto-update \
     scripts/sleepguard-toggle.sh:.local/bin/sleepguard \
     scripts/fable-pause.sh:.local/bin/fable \
+    scripts/boost.sh:.local/bin/boost \
     scripts/mcp-lazy.mjs:.local/bin/mcp-lazy \
     scripts/mcp-secret-env.sh:.local/bin/mcp-secret-env \
     scripts/claude-deepseek-wrapper.sh:.local/bin/claude \

@@ -10,8 +10,8 @@
 - DB MCP 의 비밀 값은 `mcp-secret-env` 가 1Password 에서 꺼내 키체인에 7일 보관한다 (2026-12-09 사용자 결정 — 주 1회 `1p-warmup` 으로 미리 갱신, 남은 시간은 `mcp-secret-env --status`).
   되돌리려면 `scripts/mcp-secret-env.sh` 의 `CACHE_SECONDS` 를 `28800` (8시간) 으로. 자세한 것은 [docs/secrets.md](../docs/secrets.md) 「1Password 인증 창 줄이기」.
 
-## 모델 — 해석은 Fable · 실행은 Opus (2026-12-05 사용자 결정)
-- 대화형 메인 세션은 Opus (2026-12-09 사용자 결정 — 12-05 의 Fable 메인을 바꿔 한 주 시험, 12-17 쯤 Fable 한도에 닿은 횟수 · 방향을 바로잡은 횟수 · 맡긴 일을 다시 시킨 횟수로 비교해 확정하거나 되돌림). 해석이 어려운 계획 · 원인 분석은 메인이 Fable 서브에이전트 · 하위 세션에 맡긴다 (전역 규칙)
+## 모델 — 기본 Opus, Fable 은 반박 검토 · 깊은 조사만 (2026-12-22 사용자 결정)
+- 대화형 메인 세션은 Opus 로 확정 (2026-12-22 — 12-09 부터의 한 주 시험을 비교 측정 없이 닫음. Opus 5.6 이 코딩 · 에이전트 벤치마크에서 Fable 5.2 를 앞서고 공식 안내도 대부분 Opus 5.6 으로 시작). 원인 분석 · 설계 검토 · 해석이 어려운 계획도 Opus. Fable 은 계획 검증의 반박 검토와 몇 시간 걸리는 여러 단계의 깊은 조사에만 쓴다 (전역 규칙). Opus 가 놓친 원인 · 설계 결함을 Fable 이 잡은 일이 나오면 그 종류를 Fable 로 되돌린다
 - Fable 메인이 필요하면 `claude --model fable` (`cc --model fable` · `cct … --model fable` 도 같다 — 함수는 `--model` 이 있으면 손대지 않는다). 기본을 Fable 로 되돌리려면 `zsh/zshrc` 의 `_claudeMainModel=fable` 과 taskspace task-intake 의 `session-model.sh` 기본값
 - `settings.json` 의 `"model": "opus"` 는 그대로 둔다 — `claude -p` · SDK 세션 (봇 · 스크립트) 이 이 값을 쓴다
 - 대화형으로 여는 세션만 `zsh/zshrc` 의 `claude` 함수가 `--model <_claudeMainModel>` (지금 `opus`) 을 붙인다 (`cc` · `cct` 도 거친다). `--model` · `-p` · 하위 명령 · 버전 · 도움말 · 재개 (`--resume` · `-c` — 저장된 모델을 따른다) · `--bg` · 터미널이 아닌 입출력에는 붙이지 않는다. 함수를 거치지 않으려면 `command claude`

@@ -137,7 +137,7 @@ fi
 find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'claude-deepseek-settings.*' -mtime +1 -delete 2>/dev/null || true
 
 # 호출자의 --settings 를 빼내고 (병합해서 맨 앞 --settings 하나로 다시 넣는다), 자식 세션 (spawn.sh) 등이
-# --model fable 을 넘기면 DeepSeek 이 모르는 모델이므로 opus (→ deepseek-v4-pro[1m]) 로 치환
+# --model fable 을 넘기면 DeepSeek 이 모르는 모델이므로 opus 로 치환 (opus 가 가리킬 실제 모델은 deepseek.json 의 매핑을 따른다)
 args=("$@")
 caller_settings=()
 final_args=()

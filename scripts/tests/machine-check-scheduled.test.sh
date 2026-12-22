@@ -98,7 +98,8 @@ fileNotContains() {
 }
 
 fileMode() {
-  stat -f '%Lp' "${1}" 2>/dev/null || stat -c '%a' "${1}"
+  # GNU stat 의 -f 는 파일 시스템 정보를 출력한 뒤 실패해 값에 섞이므로 -c 를 먼저 부른다
+  stat -c '%a' "${1}" 2>/dev/null || stat -f '%Lp' "${1}"
 }
 
 jsonCheck() {
@@ -222,7 +223,7 @@ if [[ "\${FAKE_ANALYZE_RC:-0}" != "0" ]]; then
 fi
 for out in "\${HOME}/.local/state/dotfiles-machine-check"/analyze.out.*; do
   [[ -f "\${out}" ]] || continue
-  printf 'analyze out mode=%s\n' "\$(stat -f '%Lp' "\${out}" 2>/dev/null || stat -c '%a' "\${out}")" >> "\${FAKE_LOG}"
+  printf 'analyze out mode=%s\n' "\$(stat -c '%a' "\${out}" 2>/dev/null || stat -f '%Lp' "\${out}")" >> "\${FAKE_LOG}"
 done
 mkdir -p "\${HARNESS_REBUILD_STATE_DIR:?}"
 printf '%s\n' '${plan_json}' > "\${HARNESS_REBUILD_STATE_DIR}/plan.json"

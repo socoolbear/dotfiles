@@ -805,12 +805,34 @@ checkRoundTrip() {
   assertEq "${label}: 키체인에는 base64 한 줄만 (원래 값이 실리지 않음)" "$(fakeValue "${ref}" | base64 | tr -d '\n')" "$(cachedRaw "${ref}")"
   assertTrue "${label}: 오류 출력 없음" test ! -s "${OUT}/${name}.err"
 }
+
+# 이 장비에 있는 UTF-8 로캘 이름 — ko_KR 을 먼저, 없으면 (Linux CI) C, 그다음 아무 UTF-8. 하나도 없으면 빈 줄
+# 없는 로캘을 주면 bash 가 경고를 내 "오류 출력 없음" 이 어긋난다. Linux 는 이름을 utf8 로 적는다
+findUtf8Locale() {
+  local installed pattern
+
+  installed="$(locale -a 2>/dev/null || true)"
+
+  for pattern in 'ko_KR\.utf-?8' 'C\.utf-?8' '.+\.utf-?8'; do
+    if grep -m 1 -ixE "${pattern}" <<< "${installed}"; then
+      return
+    fi
+  done
+
+  echo ""
+}
+
 checkRoundTrip "한글 값" "op://Vault/hangul/password" hangul
 checkRoundTrip "여러 줄 값" "op://Vault/multiline/password" multiline
 checkRoundTrip "따옴표 · 역슬래시 값" "op://Vault/special/b64" special-b64
-extraEnv=(LANG=ko_KR.UTF-8 LC_ALL=ko_KR.UTF-8)
-checkRoundTrip "한글 값 (UTF-8 로캘)" "op://Vault/hangul/utf8" hangul-utf8
-extraEnv=()
+utf8Locale="$(findUtf8Locale)"
+if [[ -n "${utf8Locale}" ]]; then
+  extraEnv=(LANG="${utf8Locale}" LC_ALL="${utf8Locale}")
+  checkRoundTrip "한글 값 (UTF-8 로캘 ${utf8Locale})" "op://Vault/hangul/utf8" hangul-utf8
+  extraEnv=()
+else
+  echo "  skip  UTF-8 로캘 없음 — 한글 값 (UTF-8 로캘) 건너뜀"
+fi
 
 now="$(date +%s)"
 ref="op://Vault/fresh64/password"
@@ -1168,8 +1190,12 @@ assertNoSecret "--status 표준 출력" "${OUT}/status.out"
 assertNoSecret "--status 오류 출력" "${OUT}/status.err"
 assertNoSecret "--status 저장 시각 이상" "${OUT}/status-odd.out"
 assertNoSecret "--sweep 출력" "${OUT}/sweep.out"
-assertNoSecret "실패 전파 오류 출력" "${OUT}/waiter-1.err"
-assertNoSecret "상한 초과 오류 출력" "${OUT}/blocked.err"
+if (( HAVE_LOCKF )); then
+  assertNoSecret "실패 전파 오류 출력" "${OUT}/waiter-1.err"
+  assertNoSecret "상한 초과 오류 출력" "${OUT}/blocked.err"
+else
+  echo "  skip  lockf 없음 (Linux) — 실패 전파 · 상한 초과 오류 출력 건너뜀"
+fi
 assertNoSecret "--run 명령의 표준 출력" "${OUT}/run.out"
 assertNoSecret "--run 명령의 오류 출력" "${OUT}/run.err"
 assertNoSecret "--run 명령이 받은 인자" "${OUT}/run-argv"

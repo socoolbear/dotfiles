@@ -64,7 +64,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
    - **예약 메일 발송** (`scripts/send-mail.sh`의 `mcp__claude_ai_Gmail` 포함 호출): 그대로 원본 `claude` 통과 → 장비 점검·자동 갱신 메일 발송 무영향.
    - **API 키 가드**: 키체인에 키가 없거나 (잠김 포함), `deepseek.json` 에 `apiKeyHelper` 가 없거나, 평문 `ANTHROPIC_AUTH_TOKEN` 이 남아 있으면 실행 전 안내 메시지를 출력하고 종료합니다.
 
-4. **하네스 분기** — 스위치(`~/.local/state/claude/use-deepseek`)가 켜져 있으면 workstyle `core.md` 의 모델 이름을 아래로 읽는다: `fable` → `agy -p '<프롬프트>'`(Gemini 4 Neon, DeepSeek 이 fable 을 모른다), 그 밖(`opus` · `sonnet` · `haiku` · 서브에이전트 기본) → 모두 `deepseek-flash`, `fable off/on`(Fable 쉼) → 무효.
+4. **하네스 분기** — 스위치(`~/.local/state/claude/use-deepseek`)가 켜져 있으면 workstyle `core.md` 의 모델 이름을 아래로 읽는다: `fable` → `agy -p '<프롬프트>'`(Gemini 4 Neon, DeepSeek 이 fable 을 모른다), 그 밖(`opus` · `sonnet` · `haiku` · 서브에이전트 기본) → 모두 `deepseek-flash`, `fable off/on`(Fable 쉼) → 무효. `boost` 도 적용되지 않는다 (`boost` 상태와 status line 의 `DeepSeek모드` 표시에 드러난다).
 
 ---
 

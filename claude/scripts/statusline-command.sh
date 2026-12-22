@@ -213,18 +213,22 @@ if [[ -n "${model}" ]]; then
   parts+=("${YELLOW}${model}${RESET}")
 fi
 
-# 12-1. Fable 쉼 (fable off — scripts/fable-pause.sh) 이 켜져 있으면 끝나는 시각. 새 세션이 Opus 로 뜨는 동안임을 알린다
+# 12-1. DeepSeek 모드 (ds on — scripts/deepseek-toggle.sh) 가 켜져 있으면 그 표시만. Fable 쉼 · boost 보다 먼저다.
+# 아니고 Fable 쉼 (fable off — scripts/fable-pause.sh) 이 켜져 있으면 끝나는 시각. 새 세션이 Opus 로 뜨는 동안임을 알린다
 fable_pause_file="${CLAUDE_FABLE_PAUSE_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/fable-paused-until}"
 fable_paused_until=""
+deepseek_file="${XDG_STATE_HOME:-${HOME}/.local/state}/claude/use-deepseek"
 
 if [[ -r "${fable_pause_file}" ]]; then
   { IFS= read -r fable_paused_until || true; } < "${fable_pause_file}" 2>/dev/null || true
 fi
 
-if [[ "${fable_paused_until}" =~ ^[0-9]+$ ]] && (( fable_paused_until > $(date +%s) )); then
+if [[ -f "${deepseek_file}" ]]; then
+  parts+=("${YELLOW}DeepSeek모드${RESET}")
+elif [[ "${fable_paused_until}" =~ ^[0-9]+$ ]] && (( fable_paused_until > $(date +%s) )); then
   parts+=("${YELLOW}Fable쉼~$(date -r "${fable_paused_until}" '+%H:%M')${RESET}")
 else
-  # 12-2. boost (boost on — scripts/boost.sh) 가 켜져 있으면 끝나는 날짜 · 시각. 쉼이 먼저라 쉼이 꺼져 있을 때만 보인다
+  # 12-2. boost (boost on — scripts/boost.sh) 가 켜져 있으면 끝나는 날짜 · 시각. DeepSeek 모드와 쉼이 먼저라 둘 다 꺼져 있을 때만 보인다
   boost_file="${CLAUDE_BOOST_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/boost-until}"
   boost_until=""
 

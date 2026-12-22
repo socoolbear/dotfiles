@@ -14,6 +14,7 @@ BIN="${HOME_DIR}/.local/bin"
 STATE="${HOME_DIR}/.local/state/claude"
 BOOST_FILE="${STATE}/boost-until"
 PAUSE_FILE="${STATE}/fable-paused-until"
+DEEPSEEK_FILE="${STATE}/use-deepseek"
 
 passCount=0
 failCount=0
@@ -288,6 +289,50 @@ runBoost status
 assertTrue "지난 쉼: 쉼 줄 없음" fileNotContains "${OUT}/stdout" "Fable 쉼"
 runStatusline
 assertTrue "지난 쉼: boost 표시" fileContains "${OUT}/stdout" "${boostLabel}"
+
+deepseekLine="DeepSeek 모드가 먼저라 지금은 적용되지 않음 — ds off 하면 다시 적용"
+
+resetState
+touch "${DEEPSEEK_FILE}"
+runBoost status
+assertEq "DeepSeek 만: boost status 그대로" "boost: 꺼짐 — 세션은 원래 모델 규칙을 따름" "$(cat "${OUT}/stdout")"
+runStatusline
+assertTrue "DeepSeek 만: DeepSeek모드 표시" fileContains "${OUT}/stdout" "DeepSeek모드"
+assertTrue "DeepSeek 만: boost 표시 없음" fileNotContains "${OUT}/stdout" "boost~"
+
+resetState
+runBoost on 2d
+boostLabel="boost~$(date -r "$(firstLine "${BOOST_FILE}")" '+%m-%d %H:%M')"
+touch "${DEEPSEEK_FILE}"
+runBoost status
+assertTrue "boost + DeepSeek: 첫 줄은 켜짐" fileContains "${OUT}/stdout" "boost: 켜짐"
+assertEq "boost + DeepSeek: 둘째 줄" "${deepseekLine}" "$(sed -n 2p "${OUT}/stdout")"
+runStatusline
+assertTrue "boost + DeepSeek: DeepSeek모드 표시" fileContains "${OUT}/stdout" "DeepSeek모드"
+assertTrue "boost + DeepSeek: boost 표시 없음" fileNotContains "${OUT}/stdout" "boost~"
+
+runFable off 5h
+runBoost status
+assertEq "boost + 쉼 + DeepSeek: 둘째 줄" "${deepseekLine}" "$(sed -n 2p "${OUT}/stdout")"
+assertTrue "boost + 쉼 + DeepSeek: 쉼 줄 없음" fileNotContains "${OUT}/stdout" "Fable 쉼"
+runStatusline
+assertTrue "boost + 쉼 + DeepSeek: DeepSeek모드 표시" fileContains "${OUT}/stdout" "DeepSeek모드"
+assertTrue "boost + 쉼 + DeepSeek: 쉼 표시 없음" fileNotContains "${OUT}/stdout" "Fable쉼~"
+assertTrue "boost + 쉼 + DeepSeek: boost 표시 없음" fileNotContains "${OUT}/stdout" "boost~"
+
+rm "${DEEPSEEK_FILE}"
+runBoost status
+assertTrue "DeepSeek 끔: 쉼 줄 돌아옴" fileContains "${OUT}/stdout" "Fable 쉼이 먼저라 지금은 Opus"
+assertTrue "DeepSeek 끔: DeepSeek 줄 없음" fileNotContains "${OUT}/stdout" "DeepSeek"
+runStatusline
+assertTrue "DeepSeek 끔: 쉼 표시 돌아옴" fileContains "${OUT}/stdout" "Fable쉼~"
+assertTrue "DeepSeek 끔: DeepSeek모드 없음" fileNotContains "${OUT}/stdout" "DeepSeek모드"
+
+rm "${PAUSE_FILE}"
+runBoost status
+assertTrue "DeepSeek · 쉼 끔: boost 줄만" test "$(wc -l < "${OUT}/stdout")" -eq 1
+runStatusline
+assertTrue "DeepSeek · 쉼 끔: boost 표시 돌아옴" fileContains "${OUT}/stdout" "${boostLabel}"
 
 #--------------------------------------------------------------------------
 # 7. 심링크로 부르기 · 경로 덮기

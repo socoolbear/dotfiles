@@ -7,7 +7,8 @@
 #   - cc-marketplace workstyle 훅 (열린 세션에 켜짐 · 꺼짐을 알림)
 #   - claude/scripts/statusline-command.sh (boost 표시)
 # 경로는 CLAUDE_BOOST_FILE 로 덮는다. 지난 시각 · 깨진 파일은 꺼짐으로 본다 (지우지 않아도 된다).
-# Fable 쉼 (fable off — scripts/fable-pause.sh) 이 함께 켜져 있으면 쉼이 먼저다.
+# Fable 쉼 (fable off — scripts/fable-pause.sh) 이 함께 켜져 있으면 쉼이 먼저고,
+# DeepSeek 모드 (ds on — scripts/deepseek-toggle.sh) 가 켜져 있으면 쉼보다도 먼저다.
 #
 # 사용법:
 #   boost on [기한]    # 기한: 24h · 90m · 1h30m · 2d · 14:30 (다음 그 시각) · 2027-01-04T09:00 · 2027-01-04 (그날 00:00). 생략하면 24h
@@ -18,6 +19,7 @@ set -euo pipefail
 
 readonly BOOST_FILE="${CLAUDE_BOOST_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/boost-until}"
 readonly PAUSE_FILE="${CLAUDE_FABLE_PAUSE_FILE:-${XDG_STATE_HOME:-${HOME}/.local/state}/claude/fable-paused-until}"
+readonly DEEPSEEK_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/claude/use-deepseek"
 readonly DEFAULT_DURATION="24h"
 
 # 이 스크립트 (~/.local/bin 의 링크) 의 원본이 있는 폴더 — 링크를 끝까지 따라간다
@@ -99,6 +101,11 @@ printStatus() {
     fi
 
     echo "boost: 켜짐 — $(formatUntil "${until}") 까지 (남은 $(formatRemaining $(( until - $(date +%s) )))) — 판단이 드는 일을 Fable 로 맡김"
+
+    if [[ -f "${DEEPSEEK_FILE}" ]]; then
+        echo "DeepSeek 모드가 먼저라 지금은 적용되지 않음 — ds off 하면 다시 적용"
+        return
+    fi
 
     if pausedUntil=$(activeUntil "${PAUSE_FILE}"); then
         echo "Fable 쉼이 먼저라 지금은 Opus — 쉼은 $(formatUntil "${pausedUntil}") 까지"

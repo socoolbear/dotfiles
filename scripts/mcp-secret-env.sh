@@ -4,6 +4,7 @@
 # 사용: mcp-secret-env <환경 변수 이름> <op://금고/항목/필드 | 키체인 항목명> -- <서버 명령> [인자...]   (MCP 등록 — op:// 는 지연 시작 프록시를 거친다)
 #       mcp-secret-env --run <환경 변수 이름> <op://… | 키체인 항목명> -- <명령> [인자...]   (명령줄 스크립트 — 프록시 없이 바로 실행, 겹쳐 쓸 수 있다)
 #       mcp-secret-env --warm   (미리 갱신 대상 op:// 참조를 사본이 있어도 모두 다시 읽어 보관한다 — 터미널에서만, 1p-warmup 이 부른다. 첫 참조가 실패하면 멈춘다)
+#       mcp-secret-env --warm-needed   (미리 갱신이 필요한지 종료 코드로 알린다 — 0 필요, 10 불필요, 그 밖은 확인 실패. 표준 출력은 이유 한 줄. op 를 부르지 않고 값을 읽지 않는다 — auth-refresh sso 가 부른다)
 #       mcp-secret-env --status  (보관된 사본의 참조 이름과 남은 보관 시간, 사본이 없는 미리 갱신 대상 — 값은 보이지 않는다)
 #       mcp-secret-env --sweep   (보관 시간이 지난 키체인 사본을 지우고, 미리 갱신 대상 사본의 만료가 24시간 안이면 하루 한 번 알린다 — launchd 가 1시간마다 부른다)
 #       --op-read <참조> <forceRefresh> <failuresBefore> 는 내부용 (잠금 안에서 op 를 부르고 값을 표준 출력으로 돌려준다)
@@ -23,6 +24,12 @@ set -euo pipefail
 CACHE_SECONDS=604800
 CACHE_PREFIX="mcp-secret-env "
 EXPIRY_NOTICE_SECONDS=86400
+# --warm-needed 는 남은 보관 시간이 이보다 짧으면 갱신이 필요하다고 본다
+WARM_AHEAD_SECONDS=172800
+# 오류 (1 · 2 · 127 등) 와 섞이지 않게 "불필요" 에 따로 둔 종료 코드
+WARM_NOT_NEEDED_EXIT=10
+# security 가 항목을 찾지 못했을 때의 종료 코드
+KEYCHAIN_NOT_FOUND_EXIT=44
 # 잠금 · 실패 횟수 · 알린 날짜는 세션마다 다를 수 있는 TMPDIR 이 아니라 사용자 상태 폴더에 둔다
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/mcp-secret-env"
 # 예전 mkdir 잠금이 남긴 op.lock 폴더와 부딪히지 않게 다른 이름을 쓴다
@@ -399,8 +406,8 @@ readSecret() {
   fi
 }
 
-# ~/.claude.json 의 맨 위와 프로젝트별 mcpServers 가운데 mcp-secret-env 로 실행하는 것의 op:// 인자 (두 겹으로 감싼 것 포함)
-listRegisteredRefs() {
+# ~/.claude.json 의 맨 위와 프로젝트별 mcpServers 가운데 mcp-secret-env 로 실행하는 것의 op:// 인자 (두 겹으로 감싼 것 포함). 읽지 못하면 실패한다
+readRegisteredRefs() {
   if [[ ! -f "${CLAUDE_JSON}" ]]; then
     return 0
   fi
@@ -411,7 +418,11 @@ listRegisteredRefs() {
     | ([.command] + (.args // [])) | map(strings)
     | select(any(.[]; contains("mcp-secret-env")))
     | .[] | select(startswith("op://"))
-  ' "${CLAUDE_JSON}" 2>/dev/null \
+  ' "${CLAUDE_JSON}" 2>/dev/null
+}
+
+listRegisteredRefs() {
+  readRegisteredRefs \
     || echo "${0##*/}: ${CLAUDE_JSON} 을 읽지 못해 그 안의 참조는 건너뜁니다" >&2
 }
 
@@ -509,6 +520,60 @@ warmCaches() {
   fi
 }
 
+# 미리 갱신 대상 가운데 하나라도 사본이 없거나 · 저장 시각이 이상하거나 · 만료됐거나 · 곧 만료되면 0, 모두 넉넉하면 WARM_NOT_NEEDED_EXIT, 확인하지 못하면 1.
+# 속성만 본다 (op 를 부르지 않고 값도 읽지 않음). 보관하지 않는 참조는 갱신해도 사본이 생기지 않아 세지 않는다
+checkWarmNeeded() {
+  local refs ref service savedAt age now exitCode
+
+  # listWarmRefs 는 읽지 못한 등록을 건너뛰므로, "대상 없음" 으로 잘못 읽지 않게 먼저 본다
+  if ! readRegisteredRefs >/dev/null; then
+    echo "${0##*/}: ${CLAUDE_JSON} 을 읽지 못해 갱신이 필요한지 확인하지 못했습니다" >&2
+    return 1
+  fi
+
+  if ! refs="$(listWarmRefs)"; then
+    echo "${0##*/}: 미리 갱신 대상을 읽지 못해 갱신이 필요한지 확인하지 못했습니다" >&2
+    return 1
+  fi
+
+  now="$(date +%s)"
+
+  while IFS= read -r ref <&3; do
+    if [[ -z "${ref}" ]] || ! isCacheableRef "${ref}"; then
+      continue
+    fi
+
+    service="${CACHE_PREFIX}${ref}"
+    exitCode=0
+    cacheAttributes "${service}" >/dev/null || exitCode=$?
+
+    if (( exitCode == KEYCHAIN_NOT_FOUND_EXIT )); then
+      echo "보관 사본이 없는 값이 있음"
+      return 0
+    fi
+
+    if (( exitCode != 0 )); then
+      echo "${0##*/}: 키체인을 읽지 못해 갱신이 필요한지 확인하지 못했습니다 (security 종료 ${exitCode})" >&2
+      return 1
+    fi
+
+    savedAt="$(cacheSavedAt "${service}")" || savedAt=""
+
+    if ! age="$(cacheAge "${savedAt}" "${now}")"; then
+      echo "저장 시각이 이상한 보관 사본이 있음"
+      return 0
+    fi
+
+    if (( CACHE_SECONDS - age < WARM_AHEAD_SECONDS )); then
+      echo "만료됐거나 $(( WARM_AHEAD_SECONDS / 3600 ))시간 안에 만료되는 보관 사본이 있음"
+      return 0
+    fi
+  done 3<<< "${refs}"
+
+  echo "$(( WARM_AHEAD_SECONDS / 3600 ))시간 안에 만료되는 보관 사본 없음"
+  return "${WARM_NOT_NEEDED_EXIT}"
+}
+
 # 인자: epoch 초. GNU date (-d) 와 BSD date (-r) 어느 쪽에서도 같은 표시
 formatEpoch() {
   local epoch="${1}"
@@ -581,6 +646,7 @@ printUsage() {
   echo "사용: ${0##*/} <환경 변수 이름> <op://… | 키체인 항목명> -- <서버 명령> [인자...]   (MCP 등록)" >&2
   echo "      ${0##*/} --run <환경 변수 이름> <op://… | 키체인 항목명> -- <명령> [인자...]   (명령줄 — 지연 시작 프록시 없이)" >&2
   echo "      ${0##*/} --warm    미리 갱신 대상을 모두 다시 읽어 보관 (터미널에서만)" >&2
+  echo "      ${0##*/} --warm-needed   미리 갱신이 필요한지 확인 (종료 코드 0 필요 · ${WARM_NOT_NEEDED_EXIT} 불필요 · 그 밖은 확인 실패)" >&2
   echo "      ${0##*/} --status   보관된 사본과 남은 보관 시간" >&2
   echo "      ${0##*/} --sweep    지난 사본 정리 · 만료 임박 알림" >&2
 }
@@ -600,6 +666,11 @@ fi
 
 if [[ "${1:-}" == "--warm" ]]; then
   warmCaches
+  exit 0
+fi
+
+if [[ "${1:-}" == "--warm-needed" ]]; then
+  checkWarmNeeded
   exit 0
 fi
 

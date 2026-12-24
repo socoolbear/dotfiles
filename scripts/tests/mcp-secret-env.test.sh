@@ -86,7 +86,7 @@ esac
 EOF
 
 # 가짜 security: 키체인 항목을 폴더 하나씩으로 흉내 낸다 (service · account · icmt · value). 인자는 모두 기록한다.
-# -i 로 받은 명령은 이름만 security-stdin.log 에 남긴다 (값은 남기지 않음). security-add-fail 이 있으면 -i 는 아무것도 저장하지 않고 실패한다
+# -i 로 받은 명령은 이름만 security-stdin.log 에 남긴다 (값은 남기지 않음). security-add-fail 이 있으면 -i 는 아무것도 저장하지 않고 실패하고, security-find-fail 이 있으면 찾기가 "없음" (44) 이 아닌 코드로 실패한다
 cat > "${ROOT}/bin/security" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -139,6 +139,7 @@ runCommand() {
 
   case "${command}" in
     find-generic-password)
+      [[ ! -f "${FAKE_DIR}/security-find-fail" ]] || exit 36
       [[ -d "${dir}" ]] || notFound
 
       # 실제 security 처럼 출력 가능한 ASCII 가 아닌 값 (줄바꿈 포함) 은 16진수 (소문자) 로 바꿔 내보낸다
@@ -1045,6 +1046,83 @@ assertTrue "없다고 알림" fileContains "${OUT}/warm-empty.out" "미리 읽�
 assertEq "op 호출 없음" 0 "$(opCalls)"
 
 #--------------------------------------------------------------------------
+# 6g. --warm-needed: 0 필요 · 10 불필요 · 1 확인 실패, op 를 부르지 않고 값을 읽지 않음
+#--------------------------------------------------------------------------
+echo "6g. --warm-needed"
+rm -f "${OUT}/warm-needed.out"
+valueReadsBefore="$(grep -c -- ' -w$' "${LOGS}/security-argv.log" || true)"
+opLinesBefore="$(lineCount "${LOGS}/op-argv.log")"
+freshRef="op://Vault/fresh/password"
+checkRef="op://Vault/check/password"
+aheadAge=$(( WEEK - 2 * 86400 ))
+
+# 넉넉한 사본 하나와 살펴볼 참조 하나를 대상으로 둔다
+resetWarmNeeded() {
+  resetWorld
+  now="$(date +%s)"
+  writeRefsFile "${freshRef}" "${checkRef}"
+  putCacheBase64 "${freshRef}" "S3CRET-fresh" $(( now - 100 ))
+}
+
+assertWarmNeeded() {
+  local name="${1}"
+  local expected="${2}"
+  local exitCode=0
+
+  runScript --warm-needed < /dev/null >> "${OUT}/warm-needed.out" 2>&1 || exitCode=$?
+  assertEq "${name}" "${expected}" "${exitCode}"
+}
+
+resetWarmNeeded
+assertWarmNeeded "사본 없음: 필요" 0
+putCacheBase64 "${checkRef}" "S3CRET-check" $(( now - WEEK - 10 ))
+assertWarmNeeded "만료된 사본: 필요" 0
+putCacheBase64 "${checkRef}" "S3CRET-check" $(( now - aheadAge - 60 ))
+assertWarmNeeded "48시간 안에 만료: 필요" 0
+putCacheBase64 "${checkRef}" "S3CRET-check" $(( now - aheadAge + 60 ))
+assertWarmNeeded "48시간 넘게 남음: 불필요" 10
+putCache "${checkRef}" "S3CRET-check" $(( now - 100 ))
+assertWarmNeeded "옛 형식 사본도 넉넉하면 불필요" 10
+putCacheBase64 "${checkRef}" "S3CRET-check" $(( now + 3600 ))
+assertWarmNeeded "저장 시각이 미래: 필요" 0
+putCache "${checkRef}" "S3CRET-check" 12345678901234567890
+assertWarmNeeded "저장 시각이 넘치는 숫자: 필요" 0
+putCache "${checkRef}" "S3CRET-check" "broken"
+assertWarmNeeded "저장 시각이 숫자가 아님: 필요" 0
+
+resetWarmNeeded
+writeRefsFile "${freshRef}" 'op://Vault/quo"te/key' "op://Vault/한글/key"
+assertWarmNeeded "보관하지 않는 참조는 세지 않음: 불필요" 10
+writeRefsFile 'op://Vault/quo"te/key'
+assertWarmNeeded "보관하지 않는 참조뿐: 불필요" 10
+writeRefsFile "${freshRef}"
+putCacheBase64 "op://Vault/one-off/password" "S3CRET-one-off" $(( now - WEEK - 10 ))
+assertWarmNeeded "대상이 아닌 사본의 만료는 세지 않음: 불필요" 10
+printf '{"mcpServers":{"pg":{"command":"mcp-secret-env","args":["V","%s","--","x"]}}}\n' "${checkRef}" > "${ROOT}/claude.json"
+assertWarmNeeded "등록에만 있는 참조의 사본 없음: 필요" 0
+
+resetWorld
+assertWarmNeeded "대상 0개: 불필요" 10
+
+resetWarmNeeded
+writeRefsFile "${freshRef}"
+printf '{broken' > "${ROOT}/claude.json"
+assertWarmNeeded "등록 파일이 깨짐: 확인 실패" 1
+rm -f "${ROOT}/claude.json"
+touch "${FAKE}/security-find-fail"
+assertWarmNeeded "키체인을 읽지 못함: 확인 실패" 1
+
+if [[ "$(id -u)" != 0 ]]; then
+  resetWarmNeeded
+  chmod 000 "${ROOT}/config/mcp-secret-env/refs"
+  assertWarmNeeded "refs 파일을 읽지 못함: 확인 실패" 1
+  chmod 600 "${ROOT}/config/mcp-secret-env/refs"
+fi
+
+assertEq "op 호출 없음" "${opLinesBefore}" "$(lineCount "${LOGS}/op-argv.log")"
+assertEq "값을 읽지 않음 (-w 없음)" "${valueReadsBefore}" "$(grep -c -- ' -w$' "${LOGS}/security-argv.log" || true)"
+
+#--------------------------------------------------------------------------
 # 8. 만료 전 알림 — 미리 갱신 대상의 사본만 본다 (7 의 sweep 출력도 여기서 모은다)
 #--------------------------------------------------------------------------
 echo "8. 만료 전 알림"
@@ -1186,6 +1264,7 @@ assertNoSecret "--warm 출력" "${OUT}/warm.out"
 assertNoSecret "--warm 첫 참조 실패 출력" "${OUT}/warm-first.out"
 assertNoSecret "--warm 저장 실패 출력" "${OUT}/warm-savefail.out"
 assertNoSecret "--warm 터미널 아님 오류 출력" "${OUT}/warm-notty.err"
+assertNoSecret "--warm-needed 출력" "${OUT}/warm-needed.out"
 assertNoSecret "--status 표준 출력" "${OUT}/status.out"
 assertNoSecret "--status 오류 출력" "${OUT}/status.err"
 assertNoSecret "--status 저장 시각 이상" "${OUT}/status-odd.out"

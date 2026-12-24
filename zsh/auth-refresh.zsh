@@ -1,12 +1,12 @@
 # 아침 인증 묶음을 한 번에 갱신하는 일반 틀.
-# 1Password 값을 미리 갱신한 뒤 (1p-warmup), AWS SSO · ArgoCD · gom 토큰이 만료됐을 때만 로그인하고
+# 1Password 값을 미리 갱신한 뒤 (1p-warmup — sso 묶음은 필요할 때만, mcp-secret-env --warm-needed 로 확인), AWS SSO · ArgoCD · gom 토큰이 만료됐을 때만 로그인하고
 # HTTP MCP 서버 응답을 확인해 낡은 needs-auth 캐시를 지우고,
 # 로컬 설정에 적은 페이지를 기본 브라우저로 연다.
 # SSO 세션 이름은 ~/.aws/config 의 [sso-session …] 절에서 읽는다 (여기에 적지 않는다).
 # ArgoCD 서버 목록은 argocd 설정 (~/.config/argocd/config) 의 컨텍스트에서 읽는다.
 #   auth-refresh                 전부 (1p · sso = aws + argocd + gom + mcp + browser)
-#   auth-refresh sso             로그인 단계만 한 번에 (aws · argocd · gom · mcp · browser)
-#   auth-refresh -f              토큰이 살아 있어도 다시 로그인한다
+#   auth-refresh sso             로그인 단계를 한 번에 (aws · argocd · gom · mcp · browser). 1Password 보관 사본이 없거나 48시간 안에 만료되면 1p 를 먼저 부른다
+#   auth-refresh -f              토큰이 살아 있어도 다시 로그인한다 (sso -f 는 1p 도 늘 부른다)
 #   auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | gom | mcp | browser)
 # 장비별 값 (URL · 단계 별칭 · MCP 서버) 은 저장소 밖 ~/.config/zsh/auth-refresh.local.zsh 에서 읽는다:
 #   AUTH_REFRESH_URLS=("https://example.invalid/…")
@@ -20,7 +20,7 @@ auth-refresh() {
     trap ':' INT
 
     local forceLogin=0 steps=0
-    local do1p=0 doAws=0 doArgocd=0 doGom=0 doMcp=0 doBrowser=0
+    local do1p=0 check1p=0 doAws=0 doArgocd=0 doGom=0 doMcp=0 doBrowser=0
     local arg aliasEntry
     local -a aliasList
     (( ${+AUTH_REFRESH_ALIASES} )) && aliasList=("${AUTH_REFRESH_ALIASES[@]}")
@@ -33,7 +33,7 @@ auth-refresh() {
         case "${arg}" in
             -f) forceLogin=1 ;;
             all) steps=$((steps + 1)); do1p=1; doAws=1; doArgocd=1; doGom=1; doMcp=1; doBrowser=1 ;;
-            sso) steps=$((steps + 1)); doAws=1; doArgocd=1; doGom=1; doMcp=1; doBrowser=1 ;;
+            sso) steps=$((steps + 1)); check1p=1; doAws=1; doArgocd=1; doGom=1; doMcp=1; doBrowser=1 ;;
             1p) steps=$((steps + 1)); do1p=1 ;;
             aws) steps=$((steps + 1)); doAws=1 ;;
             argocd) steps=$((steps + 1)); doArgocd=1 ;;
@@ -48,7 +48,12 @@ auth-refresh() {
     done
     (( steps == 0 )) && do1p=1 doAws=1 doArgocd=1 doGom=1 doMcp=1 doBrowser=1
 
+    # 늘 부르는 쪽 (1p · all · 인자 없음) 과 -f 가 sso 의 확인보다 앞선다
+    (( check1p && forceLogin )) && do1p=1
+    (( do1p )) && check1p=0
+
     local failed=0
+    local warmReason warmExit=0
     local onePassword="실패" sso="실패" gomResult="실패" browser="실패"
     local ssoSession tokenFile expiresAt now
     local argocdFailed=0 argocdConfig result argocdDump
@@ -57,6 +62,24 @@ auth-refresh() {
     local -a mcpServers mcpLines
     local -a browserUrls
     local url
+
+    if (( check1p )); then
+        # 종료 코드 0 은 갱신 필요, 10 은 불필요. 그 밖은 확인 실패라 불필요로 읽지 않는다
+        if ! command -v mcp-secret-env >/dev/null 2>&1; then
+            onePassword="실패 (갱신이 필요한지 확인 못 함 — mcp-secret-env 명령 없음)"
+            failed=1
+        else
+            warmReason="$(mcp-secret-env --warm-needed)" || warmExit=$?
+            case "${warmExit}" in
+                0) do1p=1 ;;
+                10) onePassword="건너뜀 (${warmReason})" ;;
+                *)
+                    onePassword="실패 (갱신이 필요한지 확인 못 함 — mcp-secret-env --warm-needed 종료 ${warmExit})"
+                    failed=1
+                    ;;
+            esac
+        fi
+    fi
 
     if (( do1p )); then
         if 1p-warmup; then
@@ -221,7 +244,7 @@ PY
 
     echo
     echo "아침 인증 결과"
-    (( do1p )) && echo "  1Password 값 미리 갱신: ${onePassword}"
+    (( do1p || check1p )) && echo "  1Password 값 미리 갱신: ${onePassword}"
     (( doAws )) && echo "  AWS SSO 로그인: ${sso}"
     (( doArgocd )) && printf '%s\n' "${argocdLines[@]}"
     (( doGom )) && echo "  gom 로그인: ${gomResult}"

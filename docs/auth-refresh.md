@@ -15,13 +15,14 @@
 
 ```text
 auth-refresh                 전부 (1p · sso = aws + argocd + gom + mcp + browser)
-auth-refresh sso             로그인 단계만 한 번에 (aws → argocd → gom → mcp → browser)
-auth-refresh -f              토큰이 살아 있어도 다시 로그인한다
+auth-refresh sso             로그인 단계를 한 번에 (필요하면 1p → aws → argocd → gom → mcp → browser)
+auth-refresh -f              토큰이 살아 있어도 다시 로그인한다 (sso -f 는 1p 도 늘 부른다)
 auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | gom | mcp | browser)
 ```
 
 - 기본 순서는 `1p → aws → argocd → gom → mcp → browser` 입니다. 결과는 단계마다 성공 · 건너뜀 · 실패 한 줄로 모아 마지막에 출력합니다.
-- `-f` 는 `1p` 를 다시 부르지는 않고 (원래 매번 돕니다) 토큰 확인을 건너뛰고 AWS · ArgoCD · gom 로그인을 다시 합니다.
+- `sso` 는 1Password 보관 사본이 없거나 48시간 안에 만료될 때만 `1p` 를 맨 먼저 부릅니다. 인자 없음 · `all` · `1p` 는 늘 부르고, `sso 1p` 처럼 함께 주면 늘 부르는 쪽을 따릅니다. `aws` 같은 개별 단계만 고르면 1Password 를 건드리지 않습니다.
+- `-f` 는 토큰 확인을 건너뛰고 AWS · ArgoCD · gom 로그인을 다시 합니다. `sso -f` 는 1Password 확인도 건너뛰고 `1p` 를 부릅니다.
 - 모르는 인자는 안내를 내고 종료 코드 `2` 로 끝납니다.
 - 기본 단계 이름은 `browser` 입니다. 예전에 쓰던 이름을 이어 쓰려면 로컬 설정의 `AUTH_REFRESH_ALIASES` 에 `예전이름:browser` 를 넣습니다. 그러면 `auth-refresh <예전이름>` 이 `browser` 단계로 동작합니다.
 
@@ -30,6 +31,14 @@ auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | g
 ### 1p — 1Password 승인 워밍업
 
 `1p-warmup` (`zsh/zshrc`) 을 부릅니다. 1Password CLI 승인 · 키체인 사본 갱신은 `docs/secrets.md` 를 봅니다.
+
+`sso` 묶음에서는 먼저 `mcp-secret-env --warm-needed` 로 확인합니다 (1Password 를 부르지 않아 인증 창이 뜨지 않음).
+
+| 종료 코드 | 뜻 | `sso` 의 동작 |
+|------|------|------|
+| `0` | 갱신 필요 | `1p-warmup` 을 다른 로그인보다 먼저 부름 |
+| `10` | 불필요 | 부르지 않고 결과 줄에 `건너뜀 (이유)` |
+| 그 밖 · 명령 없음 | 확인 실패 | 부르지 않고 결과 줄에 `실패 (이유)`, 나머지 단계는 계속하고 종료 코드 1 |
 
 ### aws — AWS SSO
 
@@ -104,10 +113,10 @@ chmod 600 ~/.config/zsh/auth-refresh.local.zsh
    - ArgoCD CLI 와 `~/.config/argocd/config` (로그인한 컨텍스트들)
    - `gom` CLI 와 `~/.gom/config.json` (`gom init` 으로 로그인)
    - `curl` (mcp 단계) · `python3` 와 PyYAML (`import yaml`, argocd 단계 · mcp 캐시 정리)
-   - 1Password CLI 와 `1p-warmup` 이 쓰는 `mcp-secret-env` (`docs/secrets.md`)
+   - 1Password CLI 와 `1p-warmup` · `sso` 의 확인이 쓰는 `mcp-secret-env` (`docs/secrets.md`)
    - macOS 의 `open`
 3. 로컬 설정 파일을 만들고 `chmod 600` 합니다 (위 템플릿). URL 을 비워 두면 브라우저 단계는 건너뜁니다. 예전 단계 이름을 쓰고 있으면 `AUTH_REFRESH_ALIASES` 에 적습니다. 점검할 HTTP MCP 서버가 있으면 `AUTH_REFRESH_MCP_SERVERS` 에 `이름=URL` 로 적습니다.
-4. 새 셸에서 `auth-refresh sso` 로 확인합니다. 토큰이 유효하면 건너뛰기 결과만 나오고 로그인 창이 뜨지 않습니다.
+4. 새 셸에서 `auth-refresh sso` 로 확인합니다. 토큰이 유효하고 1Password 보관 사본이 넉넉히 남았으면 건너뛰기 결과만 나오고 로그인 창이 뜨지 않습니다.
 
 ## 시험
 
@@ -115,7 +124,7 @@ chmod 600 ~/.config/zsh/auth-refresh.local.zsh
 bash scripts/tests/auth-refresh.test.sh
 ```
 
-가짜 `1p-warmup` · `aws` · `argocd` · `gom` · `curl` · `open` 을 PATH 맨 앞에 두고 임시 HOME 에 가짜 `~/.aws/config` · SSO 토큰 캐시 · argocd 설정 · `~/.gom/whoami.json` · curl 응답 · `~/.claude/mcp-needs-auth-cache.json` 을 만들어 돕니다. 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않습니다. 인자 없음, `sso`, `-f sso`, 단계 선택, 별칭, 모르는 인자, 토큰 만료 · 유효 건너뜀, gom 토큰 유효 · 만료 · `-f` · 명령 없음, mcp 응답 정상 · needs-auth 캐시 정리 · `result` 없음 · 로컬 설정 없음 건너뛰기, 로컬 설정 없음의 브라우저 건너뛰기를 봅니다.
+가짜 `1p-warmup` · `mcp-secret-env` · `aws` · `argocd` · `gom` · `curl` · `open` 을 PATH 맨 앞에 두고 임시 HOME 에 가짜 `~/.aws/config` · SSO 토큰 캐시 · argocd 설정 · `~/.gom/whoami.json` · curl 응답 · `~/.claude/mcp-needs-auth-cache.json` 을 만들어 돕니다. 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않습니다. 인자 없음, `sso`, `-f sso`, `sso` 의 1Password 갱신 필요 · 불필요 · 확인 실패 · 명령 없음, 단계 선택, 별칭, 모르는 인자, 토큰 만료 · 유효 건너뜀, gom 토큰 유효 · 만료 · `-f` · 명령 없음, mcp 응답 정상 · needs-auth 캐시 정리 · `result` 없음 · 로컬 설정 없음 건너뛰기, 로컬 설정 없음의 브라우저 건너뛰기를 봅니다.
 
 ## 알려진 함정
 
@@ -128,4 +137,4 @@ bash scripts/tests/auth-refresh.test.sh
 - **AWS `expiresAt` 비교** — UTC 고정 꼴 문자열이라 글자 비교로 충분합니다. 시각 형식이 다르면 유효 판정이 틀어질 수 있습니다.
 - **로컬 설정 권한** — URL · 별칭 · MCP 서버 파일에 사내 주소가 들어가므로 `600` 으로 둡니다. 저장소에는 예시 값 (`https://example.invalid/...`) 만 씁니다.
 - **브라우저 단계는 열기만** — `open` 은 페이지를 띄울 뿐 로그인을 대신하지 않습니다. SSO 로그인 자체도 브라우저에서 사람이 마쳐야 합니다.
-- **실패 기준** — 1p · aws · argocd · gom · mcp 단계 실패는 종료 코드 1, 모르는 인자는 2 입니다. 로컬 설정 없는 브라우저 · mcp 건너뜀은 실패가 아닙니다.
+- **실패 기준** — 1p (`sso` 의 갱신 필요 확인 포함) · aws · argocd · gom · mcp 단계 실패는 종료 코드 1, 모르는 인자는 2 입니다. 로컬 설정 없는 브라우저 · mcp 건너뜀은 실패가 아닙니다.

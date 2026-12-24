@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# auth-refresh 시험 — 가짜 1p-warmup · aws · argocd · gom · curl · open 을 PATH 맨 앞에 두고, HOME 을 임시 폴더로 돌려 돈다.
+# auth-refresh 시험 — 가짜 1p-warmup · mcp-secret-env · aws · argocd · gom · curl · open 을 PATH 맨 앞에 두고, HOME 을 임시 폴더로 돌려 돈다.
 # 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않는다. 모두 통과하면 0, 하나라도 어긋나면 1.
 # 사용: bash scripts/tests/auth-refresh.test.sh
 set -euo pipefail
@@ -51,9 +51,27 @@ EOF
   chmod +x "${BIN}/${name}"
 }
 
-for stub in 1p-warmup aws argocd open; do
+for stub in aws argocd open; do
   writeStub "${stub}"
 done
+
+cat > "${BIN}/1p-warmup" <<EOF
+#!/bin/bash
+set -euo pipefail
+echo "1p-warmup" >> "${CALLS}"
+[[ ! -f "\${HOME}/.warmup-fail" ]]
+EOF
+chmod +x "${BIN}/1p-warmup"
+
+# 종료 코드는 ~/.warm-needed-exit 에서 읽는다 (0 갱신 필요 · 10 불필요 · 그 밖 확인 실패, 파일이 없으면 10)
+cat > "${BIN}/mcp-secret-env" <<EOF
+#!/bin/bash
+set -euo pipefail
+echo "mcp-secret-env \$*" >> "${CALLS}"
+echo "가짜 이유"
+exit "\$(cat "\${HOME}/.warm-needed-exit" 2>/dev/null || echo 10)"
+EOF
+chmod +x "${BIN}/mcp-secret-env"
 
 cat > "${BIN}/gom" <<EOF
 #!/bin/bash
@@ -187,6 +205,10 @@ useExpiredTokens() {
   writeGomToken $(( $(date +%s) - 3600 ))
 }
 
+useWarmNeededExit() {
+  printf '%s\n' "${1}" > "${HOME_DIR}/.warm-needed-exit"
+}
+
 clearCalls() {
   rm -f "${CALLS}"
 }
@@ -277,7 +299,7 @@ assertTrue "인자 없음: MCP 건너뜀 줄" fileContains "${OUT}/stdout" "MCP 
 assertTrue "인자 없음: 브라우저 줄" fileContains "${OUT}/stdout" "브라우저 페이지 열기: 브라우저 열음 (로그인은 브라우저에서)"
 
 #--------------------------------------------------------------------------
-# 2. sso — 만료된 토큰이면 aws → argocd → open 순차, 1p 없음
+# 2. sso — 1Password 확인 뒤 만료된 토큰이면 aws → argocd → gom → open 순차
 #--------------------------------------------------------------------------
 echo "2. sso"
 resetWorld
@@ -285,10 +307,10 @@ useExpiredTokens
 rc=0
 runAuth sso || rc=$?
 assertEq "sso: 성공" 0 "${rc}"
-assertEq "sso: aws → argocd → gom → open 순서" \
-  "$(printf 'aws sso login --sso-session sso-test\nargocd login https://argo-a.example.invalid --sso\ngom auth whoami\ngom init\nopen https://example.invalid/sso')" \
+assertEq "sso: 1Password 확인 → aws → argocd → gom → open 순서" \
+  "$(printf 'mcp-secret-env --warm-needed\naws sso login --sso-session sso-test\nargocd login https://argo-a.example.invalid --sso\ngom auth whoami\ngom init\nopen https://example.invalid/sso')" \
   "$(cat "${CALLS}")"
-assertTrue "sso: 1Password 줄 없음" bash -c '! grep -q "1Password" "$0"' "${OUT}/stdout"
+assertTrue "sso: 1Password 건너뜀과 이유 줄" fileContains "${OUT}/stdout" "1Password 값 미리 갱신: 건너뜀 (가짜 이유)"
 assertTrue "sso: AWS 성공 줄" fileContains "${OUT}/stdout" "AWS SSO 로그인: 성공"
 assertTrue "sso: ArgoCD 성공 줄" fileContains "${OUT}/stdout" "ArgoCD 로그인 (https://argo-a.example.invalid): 성공"
 assertTrue "sso: gom 성공 줄" fileContains "${OUT}/stdout" "gom 로그인: 성공"
@@ -302,8 +324,8 @@ useValidTokens
 rc=0
 runAuth -f sso || rc=$?
 assertEq "-f sso: 성공" 0 "${rc}"
-assertEq "-f sso: 유효해도 aws · argocd · gom 로그인" \
-  "$(printf 'aws sso login --sso-session sso-test\nargocd login https://argo-a.example.invalid --sso\ngom auth whoami\ngom init\nopen https://example.invalid/sso')" \
+assertEq "-f sso: 유효해도 1p-warmup · aws · argocd · gom (확인은 안 함)" \
+  "$(printf '1p-warmup\naws sso login --sso-session sso-test\nargocd login https://argo-a.example.invalid --sso\ngom auth whoami\ngom init\nopen https://example.invalid/sso')" \
   "$(cat "${CALLS}")"
 assertTrue "-f sso: 유효해도 gom init 호출" called "gom init"
 
@@ -377,7 +399,7 @@ useValidTokens
 rc=0
 runAuth sso || rc=$?
 assertEq "유효 토큰: aws · argocd 를 부르지 않음" \
-  "$(printf 'gom auth whoami\nopen https://example.invalid/sso')" "$(cat "${CALLS}")"
+  "$(printf 'mcp-secret-env --warm-needed\ngom auth whoami\nopen https://example.invalid/sso')" "$(cat "${CALLS}")"
 assertTrue "유효 토큰: AWS 건너뜀" fileContains "${OUT}/stdout" "AWS SSO 로그인: 건너뜀 (토큰이 아직 유효)"
 assertTrue "유효 토큰: ArgoCD 건너뜀" fileContains "${OUT}/stdout" "ArgoCD 로그인 (https://argo-a.example.invalid): 건너뜀 (토큰이 아직 유효)"
 
@@ -518,6 +540,95 @@ rc=0
 runAuth mcp || rc=$?
 assertEq "mcp curl 실패: exit 1" 1 "${rc}"
 assertTrue "mcp curl 실패: 실패 줄" fileContains "${OUT}/stdout" "MCP 연결 (mcp-a): 실패"
+
+#--------------------------------------------------------------------------
+# 9. sso 의 1Password — 필요할 때만 먼저 갱신, 확인 실패는 보이고 나머지는 계속
+#--------------------------------------------------------------------------
+echo "9. sso 의 1Password"
+loginCalls="$(printf 'aws sso login --sso-session sso-test\nargocd login https://argo-a.example.invalid --sso\ngom auth whoami\ngom init\nopen https://example.invalid/sso')"
+
+resetWorld
+useExpiredTokens
+useWarmNeededExit 0
+rc=0
+runAuth sso || rc=$?
+assertEq "갱신 필요: 성공" 0 "${rc}"
+assertEq "갱신 필요: 1p-warmup 을 다른 로그인보다 먼저 부름" \
+  "$(printf 'mcp-secret-env --warm-needed\n1p-warmup\n%s' "${loginCalls}")" "$(cat "${CALLS}")"
+assertTrue "갱신 필요: 성공 줄" fileContains "${OUT}/stdout" "1Password 값 미리 갱신: 성공"
+
+resetWorld
+useExpiredTokens
+useWarmNeededExit 0
+touch "${HOME_DIR}/.warmup-fail"
+rc=0
+runAuth sso || rc=$?
+assertEq "갱신 실패: exit 1" 1 "${rc}"
+assertEq "갱신 실패: 나머지 단계는 계속" \
+  "$(printf 'mcp-secret-env --warm-needed\n1p-warmup\n%s' "${loginCalls}")" "$(cat "${CALLS}")"
+assertTrue "갱신 실패: 실패 줄" fileContains "${OUT}/stdout" "1Password 값 미리 갱신: 실패"
+
+# 1 은 확인 오류, 2 는 --warm-needed 를 모르는 옛 실행기의 사용법 오류
+for warmExit in 1 2; do
+  resetWorld
+  useExpiredTokens
+  useWarmNeededExit "${warmExit}"
+  rc=0
+  runAuth sso || rc=$?
+  assertEq "확인 실패 (${warmExit}): exit 1" 1 "${rc}"
+  assertEq "확인 실패 (${warmExit}): 1p-warmup 없이 나머지 단계는 계속" \
+    "$(printf 'mcp-secret-env --warm-needed\n%s' "${loginCalls}")" "$(cat "${CALLS}")"
+  assertTrue "확인 실패 (${warmExit}): 실패 줄" fileContains "${OUT}/stdout" \
+    "1Password 값 미리 갱신: 실패 (갱신이 필요한지 확인 못 함 — mcp-secret-env --warm-needed 종료 ${warmExit})"
+done
+
+# 장비에 깔린 진짜 mcp-secret-env 가 잡히지 않게, 필요한 도구만 모은 폴더와 시스템 폴더만 PATH 에 둔다
+NO_MCP_BIN="${ROOT}/no-mcp-bin"
+mkdir -p "${NO_MCP_BIN}"
+for tool in 1p-warmup aws argocd gom curl open; do
+  ln -s "${BIN}/${tool}" "${NO_MCP_BIN}/${tool}"
+done
+for tool in zsh jq python3; do
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$(command -v "${tool}")" > "${NO_MCP_BIN}/${tool}"
+  chmod +x "${NO_MCP_BIN}/${tool}"
+done
+resetWorld
+useExpiredTokens
+SAVED_TEST_PATH="${TEST_PATH}"
+TEST_PATH="${NO_MCP_BIN}:/usr/bin:/bin"
+rc=0
+runAuth sso || rc=$?
+TEST_PATH="${SAVED_TEST_PATH}"
+assertEq "확인 명령 없음: exit 1" 1 "${rc}"
+assertEq "확인 명령 없음: 나머지 단계는 계속" "${loginCalls}" "$(cat "${CALLS}")"
+assertTrue "확인 명령 없음: 실패 줄" fileContains "${OUT}/stdout" \
+  "1Password 값 미리 갱신: 실패 (갱신이 필요한지 확인 못 함 — mcp-secret-env 명령 없음)"
+
+# 불필요 (10) 여도 늘 부르는 쪽이 이긴다 — 순서와 무관하고 한 번만 부른다
+for args in "sso 1p" "1p sso" "sso all" "all" "sso -f"; do
+  resetWorld
+  useValidTokens
+  read -r -a argList <<< "${args}"
+  rc=0
+  runAuth "${argList[@]}" || rc=$?
+  assertEq "${args}: 성공" 0 "${rc}"
+  assertEq "${args}: 1p-warmup 을 맨 먼저 부름" "1p-warmup" "$(head -1 "${CALLS}")"
+  assertEq "${args}: 1p-warmup 은 한 번" 1 "$(grep -cx "1p-warmup" "${CALLS}")"
+  assertTrue "${args}: 확인은 부르지 않음" bash -c '! grep -q "mcp-secret-env" "$0"' "${CALLS}"
+done
+
+# 개별 단계는 갱신이 필요해도 (-f 여도) 1Password 를 건드리지 않는다
+for args in "aws" "aws argocd gom mcp browser" "-f aws"; do
+  resetWorld
+  useExpiredTokens
+  useWarmNeededExit 0
+  read -r -a argList <<< "${args}"
+  rc=0
+  runAuth "${argList[@]}" || rc=$?
+  assertEq "${args}: 성공" 0 "${rc}"
+  assertTrue "${args}: 1Password 를 건드리지 않음" bash -c '! grep -q "mcp-secret-env\|1p-warmup" "$0"' "${CALLS}"
+  assertTrue "${args}: 1Password 줄 없음" bash -c '! grep -q "1Password" "$0"' "${OUT}/stdout"
+done
 
 echo
 echo "통과 ${passCount} · 실패 ${failCount}"

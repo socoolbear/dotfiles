@@ -185,11 +185,18 @@ cct() {
 
 [ -x "$(command -v bat)" ] && alias cat="bat --paging=never" || alias cat="batcat --paging=never"
 
+# eza 는 경로 인자가 없고 표준 입력이 터미널이 아니면 표준 입력에서 경로 목록을 읽는다 (eza#1568).
+# 그래서 별칭으로 두면 Claude Code 의 Bash 도구 · 스크립트에서 `ls` 가 빈 출력을 내거나 끝나지 않는다.
+# 표준 입력이 터미널일 때만 eza 를 쓰고, 아니면 기본 ls 로 돈다.
+# 별칭이 아니라 함수라서 oh-my-zsh 의 같은 이름 별칭을 먼저 풀고, 별칭이 남은 셸에서 다시 읽어도
+# 이름이 별칭으로 풀리지 않게 `function 이름` 꼴로 정의한다.
 [ -x "$(command -v eza)" ] && {
-    alias ls='eza --group-directories-first'
-    alias ll='eza -l --git --group-directories-first'
-    alias la='eza -la --git --group-directories-first'
-    alias lt='eza --tree --level=2'
+    unalias ls ll la lt 2>/dev/null
+    function ls { if [[ -t 0 ]]; then eza --group-directories-first "$@"; else command ls "$@"; fi }
+    function ll { if [[ -t 0 ]]; then eza -l --git --group-directories-first "$@"; else command ls -l "$@"; fi }
+    function la { if [[ -t 0 ]]; then eza -la --git --group-directories-first "$@"; else command ls -la "$@"; fi }
+    # 트리는 기본 ls 로 대신할 수 없어 eza 를 그대로 쓰되, 읽어 갈 표준 입력에 현재 폴더를 넣어 준다
+    function lt { if [[ -t 0 ]]; then eza --tree --level=2 "$@"; else print -r -- . | eza --tree --level=2 "$@"; fi }
 }
 
 [ -x "$(command -v lazygit)" ] && alias lg='lazygit'

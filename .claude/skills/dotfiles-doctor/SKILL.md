@@ -22,4 +22,4 @@ description: dotfiles 저장소를 점검하고 고친다 — `scripts/doctor.sh
 - 출력의 MCP 서버 이름 · 남의 예약 작업 라벨은 커밋 메시지 · 저장소 문서에 옮기지 않는다
 - 예약 실행: launchd 가 주 1회 (월 14:00) `scripts/machine-check-scheduled.sh` 로 `machine.sh` · `doctor.sh --device-only` · 설치된 `harness-rebuild analyze --usage --json` 진단을 돌리고, 정해진 두 가지 (dotfiles 예약 작업 등록 · 며칠째 돌지 않은 자동 갱신 다시 돌리기) 만 스스로 고친 뒤 (고치면 `machine.sh` 만 재실행) 결과를 메일로 보낸다. analyze 휴리스틱은 진단 데이터로만 보고서에 넣고 메일 트리거가 아니다. 보고서 `~/.local/state/dotfiles-machine-check/{report.json,report.md,last-run}`, 로그 `make machine-check-log`, 지금 다시 `make machine-check`
 - 자동 갱신 (매일 11:00, `scripts/dotfiles-auto-update.sh`) 의 상태는 `make auto-update-log` 로 본다. 범위 · 이유는 `docs/architecture.md`
-- 하네스 월간 점검 (평일 15:30, 켠 장비에서만 한 달에 한 번, `scripts/harness-monthly-check.sh`) 의 WARN 은 `make harness-check-log` 로 까닭을 본다. 켜기 · 끄기 · 상태 파일은 `docs/architecture.md` 「하네스 월간 점검」
+- 하네스 점검 (평일 15:30, 켠 장비에서만 정한 주기마다, `scripts/harness-check.sh`) 의 WARN 은 `make harness-check-log` 로 까닭을 본다. 켜기 · 끄기 · 상태 파일은 `docs/architecture.md` 「하네스 점검」

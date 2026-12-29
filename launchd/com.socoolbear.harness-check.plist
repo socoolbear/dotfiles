@@ -3,17 +3,17 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.socoolbear.harness-monthly-check</string>
+  <string>com.socoolbear.harness-check</string>
 
   <!-- 틀이다 — make sync (scripts/launchd-agents.sh) 가 @HOME@ 을 이 장비의 홈 경로로 채워 ~/Library/LaunchAgents/ 에 만든다.
-       ~/.local/bin 의 실행 파일을 직접 불러 로그인 항목에 이 이름 (harness-monthly-check) 으로 뜬다 (/bin/bash 를 거치면 "bash" 로 뜬다) -->
+       ~/.local/bin 의 실행 파일을 직접 불러 로그인 항목에 이 이름 (harness-check) 으로 뜬다 (/bin/bash 를 거치면 "bash" 로 뜬다) -->
   <key>ProgramArguments</key>
   <array>
-    <string>@HOME@/.local/bin/harness-monthly-check</string>
+    <string>@HOME@/.local/bin/harness-check</string>
   </array>
 
-  <!-- 예약 시각: 평일 (월~금) 15:30. 평일마다 부르고, 이번 달에 이미 끝났거나 꺼진 장비면 스크립트가 바로 끝낸다.
-       한 달에 하루만 예약하면 그날 꺼져 있던 달을 거른다. 장비 점검 (월 14:00) · 자동 갱신 (매일 11:00) 과 겹치지 않는 낮으로 잡았다.
+  <!-- 예약 시각: 평일 (월~금) 15:30. 평일마다 부르고, 주기 (켤 때 정한 일수) 가 되지 않았거나 꺼진 장비면 스크립트가 바로 끝낸다.
+       하루만 예약하면 그날 꺼져 있을 때 한 주기를 거른다. 장비 점검 (월 14:00) · 자동 갱신 (매일 11:00) 과 겹치지 않는 낮으로 잡았다.
        그 시각에 잠들어 있었으면 launchd 가 깨어난 직후 한 번 실행한다. 그때가 밤 · 주말이면 스크립트가 다음 평일로 넘긴다. -->
   <key>StartCalendarInterval</key>
   <array>

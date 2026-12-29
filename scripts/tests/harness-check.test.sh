@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# harness-monthly-check.sh 시험 — 가짜 claude · 로컬 저장소 · 격리 HOME 으로 분기를 확인한다.
-# 실제 모델 · 네트워크 · Gmail · launchctl 은 부르지 않는다. machine.sh 의 하네스 월간 점검 WARN 도 포함한다.
-# 모두 통과하면 0, 하나라도 어긋나면 1. 사용: bash scripts/tests/harness-monthly-check.test.sh
+# harness-check.sh 시험 — 가짜 claude · 로컬 저장소 · 격리 HOME 으로 분기를 확인한다.
+# 실제 모델 · 네트워크 · Gmail · launchctl · open 은 부르지 않는다. machine.sh 의 하네스 점검 WARN 과 메뉴 막대 플러그인도 포함한다.
+# 모두 통과하면 0, 하나라도 어긋나면 1. 사용: bash scripts/tests/harness-check.test.sh
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "${SCRIPTS}/.." && pwd)"
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/harness-monthly-check-test.XXXXXX")"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/harness-check-test.XXXXXX")"
 HOME_DIR="${ROOT}/home"
 OUT="${ROOT}/out"
 BIN="${ROOT}/bin"
@@ -18,13 +18,13 @@ CHANGELOG="${ROOT}/changelog"
 JQ_BIN="$(command -v jq)"
 TEST_PATH="${BIN}:/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "${JQ_BIN}")"
 
-STATE="${HOME_DIR}/.local/state/harness-monthly-check"
-LOG="${HOME_DIR}/Library/Logs/harness-monthly-check.log"
-LAUNCHER="${HOME_DIR}/.local/bin/harness-monthly-check"
-ENABLED="${HOME_DIR}/.config/dotfiles/harness-monthly-check"
+STATE="${HOME_DIR}/.local/state/harness-check"
+LOG="${HOME_DIR}/Library/Logs/harness-check.log"
+LAUNCHER="${HOME_DIR}/.local/bin/harness-check"
+ENABLED="${HOME_DIR}/.config/dotfiles/harness-check"
 MACHINE_STATE="${HOME_DIR}/.local/state/dotfiles-machine-check"
 SKILL_PATH="plugins/alpha/skills/alpha-skill/SKILL.md"
-MAIL_COMMAND='claude "~/.local/state/harness-monthly-check/report.md 를 읽고 /harness-improve:harness-improve 로 처리해줘"'
+MAIL_COMMAND='claude "~/.local/state/harness-check/report.md 를 읽고 /harness-improve:harness-improve 로 처리해줘"'
 MODEL_TEXT="모델이쓴글"
 
 EXTRA_ENV=()
@@ -144,8 +144,21 @@ EOS
 
 cat > "${BIN}/pgrep" <<'EOS'
 #!/usr/bin/env bash
+if [[ "$*" == "-aqx SwiftBar" ]]; then
+  [[ -f "${FAKE_DIR}/swiftbar-running" ]]
+  exit
+fi
 printf '%s\n' "$@" > "${FAKE_DIR}/pgrep-args"
 [[ -f "${FAKE_DIR}/machine-check-running" ]]
+EOS
+
+# 부른 인자와, 다시 그리기면 그때 잠금이 있었는지를 남긴다
+cat > "${BIN}/open" <<'EOS'
+#!/usr/bin/env bash
+locked=unlocked
+[[ -d "${HOME}/.local/state/harness-check/lock" ]] && locked=locked
+printf '%s %s\n' "$*" "${locked}" >> "${FAKE_DIR}/open-args"
+[[ ! -f "${FAKE_DIR}/open-fails" ]]
 EOS
 
 # machine.sh 시험용 — 실제 launchctl · npm 을 부르지 않는다
@@ -246,15 +259,15 @@ epochOf() {
 writeMarketOrigin
 writeChangelog
 mkdir -p "${DOTFILES_DIR}/scripts"
-cp "${SCRIPTS}/harness-monthly-check.sh" "${SCRIPTS}/harness-monthly-check.py" "${SCRIPTS}/send-mail.sh" "${DOTFILES_DIR}/scripts/"
+cp "${SCRIPTS}/harness-check.sh" "${SCRIPTS}/harness-check.py" "${SCRIPTS}/send-mail.sh" "${DOTFILES_DIR}/scripts/"
 
 TUESDAY="$(epochOf '2026-12-29 15:30')"
 WEDNESDAY="$(epochOf '2026-12-30 15:30')"
 NIGHT="$(epochOf '2026-12-29 19:00')"
 MORNING="$(epochOf '2026-12-29 08:59')"
 SATURDAY="$(epochOf '2026-12-26 15:30')"
-NEXT_MONTH="$(epochOf '2027-01-05 15:30')"
-TWO_MONTHS="$(epochOf '2027-02-03 15:30')"
+NEXT_PERIOD="$(epochOf '2027-01-28 15:30')"
+TWO_PERIODS="$(epochOf '2027-03-01 15:30')"
 NEXT_YEAR="$(epochOf '2027-12-01 15:30')"
 
 # 인자: 집계한 시각
@@ -276,7 +289,7 @@ resetWorld() {
   mkdir -p "${HOME_DIR}/.local/bin" "${HOME_DIR}/.local/share/mise/shims" "${HOME_DIR}/.claude" "${OUT}" "${FAKE_DIR}" "${MACHINE_STATE}/harness-rebuild"
   cp -R "${MARKET_ORIGIN}" "${MARKET}"
   printf '[user]\n\temail = test@example.invalid\n' > "${HOME_DIR}/.gitconfig"
-  ln -s "${DOTFILES_DIR}/scripts/harness-monthly-check.sh" "${LAUNCHER}"
+  ln -s "${DOTFILES_DIR}/scripts/harness-check.sh" "${LAUNCHER}"
   # 장비의 기본 python3 (macOS 는 3.9) 로 돌린다
   [[ ! -x /usr/bin/python3 ]] || ln -s /usr/bin/python3 "${HOME_DIR}/.local/share/mise/shims/python3"
   echo '{"enabledPlugins":{"alpha@test-market":true,"beta@test-market":false,"secret-plugin@other":true}}' > "${HOME_DIR}/.claude/settings.json"
@@ -295,11 +308,12 @@ runCheck() {
   shift
   rm -f "${FAKE_DIR}/calls"
   env -i HOME="${HOME_DIR}" PATH="${TEST_PATH}" TZ=UTC FAKE_DIR="${FAKE_DIR}" \
-    HARNESS_MONTHLY_CHECK_NOW="${now}" \
-    HARNESS_MONTHLY_CHECK_REPO_URL="${MARKET}" \
-    HARNESS_MONTHLY_CHECK_CHANGELOG_URL="file://${CHANGELOG}" \
-    HARNESS_MONTHLY_CHECK_CLAUDE="${BIN}/claude" \
-    HARNESS_MONTHLY_CHECK_PGREP="${BIN}/pgrep" \
+    HARNESS_CHECK_NOW="${now}" \
+    HARNESS_CHECK_REPO_URL="${MARKET}" \
+    HARNESS_CHECK_CHANGELOG_URL="file://${CHANGELOG}" \
+    HARNESS_CHECK_CLAUDE="${BIN}/claude" \
+    HARNESS_CHECK_PGREP="${BIN}/pgrep" \
+    HARNESS_CHECK_OPEN="${BIN}/open" \
     ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
     /bin/bash "${LAUNCHER}" "$@" >"${OUT}/stdout" 2>"${OUT}/stderr" || rc=$?
   return "${rc}"
@@ -322,26 +336,102 @@ runCheck "${TUESDAY}" --force
 assertEq "꺼진 장비: --force 도 돌지 않음" 0 "$(countCalls repo)"
 enableCheck
 assertTrue "켜기: 켜짐 파일" test -f "${ENABLED}"
+assertEq "켜기: 처음 주기는 30일" 30 "$(cat "${ENABLED}")"
+assertTrue "켜기: 주기와 다음 날짜를 말함" said "주기: 30일 · 다음 점검: 12월 29일쯤"
 assertEq "켜기: 켠 시각" "${TUESDAY}" "$(cat "${STATE}/enabled-at")"
-runCheck "${NEXT_MONTH}" --enable
+runCheck "${NEXT_PERIOD}" --enable
 assertEq "다시 켜기: 켠 시각 유지" "${TUESDAY}" "$(cat "${STATE}/enabled-at")"
 runCheck "${TUESDAY}" --disable
 assertTrue "끄기: 켜짐 파일을 지움" test ! -e "${ENABLED}"
 assertTrue "끄기: 켠 시각을 지움" test ! -e "${STATE}/enabled-at"
-rc=0
-runCheck "${TUESDAY}" --wrong || rc=$?
-assertEq "모르는 인자: exit 2" 2 "${rc}"
+
+for wrong in "--wrong" "--force more" "--enable --wrong" "--enable --every 30 more"; do
+  rc=0
+  # shellcheck disable=SC2086
+  runCheck "${TUESDAY}" ${wrong} || rc=$?
+  assertEq "모르는 인자 (${wrong}): exit 2" 2 "${rc}"
+  assertTrue "모르는 인자 (${wrong}): 켜지 않음" test ! -e "${ENABLED}"
+done
 
 for unsafeHome in "" "/"; do
   rc=0
-  env -i HOME="${unsafeHome}" PATH="${TEST_PATH}" /bin/bash "${DOTFILES_DIR}/scripts/harness-monthly-check.sh" --force >/dev/null 2>&1 || rc=$?
+  env -i HOME="${unsafeHome}" PATH="${TEST_PATH}" /bin/bash "${DOTFILES_DIR}/scripts/harness-check.sh" --force >/dev/null 2>&1 || rc=$?
   assertEq "HOME='${unsafeHome}': 멈춤" 1 "${rc}"
 done
 
 #--------------------------------------------------------------------------
-# 2. 후보 없음 · 재료 · 권한 · 이번 달 완료
+# 1-1. 주기
 #--------------------------------------------------------------------------
-echo "2. 후보 없음 · 재료 · 권한 · 이번 달 완료"
+echo "1-1. 주기"
+resetWorld
+
+for days in 6 91 7.5 007 abc "" -7 100 "7 "; do
+  rc=0
+  runCheck "${TUESDAY}" --enable --every "${days}" || rc=$?
+  assertEq "주기 '${days}': exit 2" 2 "${rc}"
+  assertTrue "주기 '${days}': 이유" fileContains "${OUT}/stderr" "7~90일의 정수"
+  assertTrue "주기 '${days}': 켜지 않음" test ! -e "${ENABLED}"
+done
+
+rc=0
+runCheck "${TUESDAY}" --enable --every || rc=$?
+assertEq "주기를 빠뜨림: exit 2" 2 "${rc}"
+assertTrue "거절: 상태 폴더를 만들지 않음" test ! -e "${STATE}"
+
+for days in 7 90; do
+  runCheck "${TUESDAY}" --enable --every "${days}"
+  assertEq "주기 ${days}: 받음" "${days}" "$(cat "${ENABLED}")"
+done
+
+echo "지난 상태" > "${STATE}/seen.json"
+runCheck "${WEDNESDAY}" --enable
+assertEq "켜진 채 --enable 만: 주기 유지" 90 "$(cat "${ENABLED}")"
+runCheck "${WEDNESDAY}" --enable --every 14
+assertEq "켜진 채 --every: 주기만 바뀜" 14 "$(cat "${ENABLED}")"
+assertEq "켜진 채 --every: 켠 시각 그대로" "${TUESDAY}" "$(cat "${STATE}/enabled-at")"
+assertEq "켜진 채 --every: 상태 그대로" "지난 상태" "$(cat "${STATE}/seen.json")"
+rc=0
+runCheck "${WEDNESDAY}" --enable --every 91 || rc=$?
+assertEq "켜진 채 틀린 주기: 바뀌지 않음" "2 14" "${rc} $(cat "${ENABLED}")"
+
+# 인자: 'YYYY-MM-DD HH:MM', 주기. 상태 폴더의 기록으로 할 때인지 묻는다
+decideAt() {
+  TZ=UTC python3 -I "${SCRIPTS}/harness-check.py" decide "${STATE}" "$(epochOf "${1}")" "${2}" ""
+}
+
+# 인자: 상태 파일, 'YYYY-MM-DD HH:MM', 뒤에 붙일 글
+writeStamp() {
+  echo "$(epochOf "${2}") ${3:-}" > "${STATE}/${1}"
+}
+
+# 화요일 15:33 에 끝남 — 시각이 아니라 날짜로 세므로 N일 뒤의 15:30 에 돈다
+writeStamp last-success '2026-12-29 15:33'
+assertEq "주기 7: 6일 뒤" waiting "$(decideAt '2027-01-04 18:59' 7)"
+assertEq "주기 7: 7일 뒤" run "$(decideAt '2027-01-05 15:30' 7)"
+assertEq "주기 30: 29일 뒤" waiting "$(decideAt '2027-01-27 15:30' 30)"
+assertEq "주기 30: 30일 뒤" run "$(decideAt '2027-01-28 15:30' 30)"
+assertEq "주기 90: 89일 뒤 (금)" waiting "$(decideAt '2027-03-26 15:30' 90)"
+assertEq "주기 90: 90일 뒤 (월)" run "$(decideAt '2027-03-29 15:30' 90)"
+writeStamp last-success '2026-12-26 15:33'
+assertEq "주말에 걸림: 토요일은 넘김" closed "$(decideAt '2027-01-02 15:30' 7)"
+assertEq "주말에 걸림: 월요일에 돎" run "$(decideAt '2027-01-04 15:30' 7)"
+echo "깨진 값" > "${STATE}/last-success"
+assertEq "깨진 마지막 성공: 없는 것으로" run "$(decideAt '2026-12-29 15:30' 7)"
+rm "${STATE}/last-success"
+
+# 쉬는 기간은 마지막으로 센 실패의 날짜에서 min(주기, 30)일
+writeStamp failures '2026-12-29 15:30' 3
+assertEq "주기 7: 세 번 실패하고 6일 뒤" exhausted "$(decideAt '2027-01-04 15:30' 7)"
+assertEq "주기 7: 세 번 실패하고 7일 뒤" run "$(decideAt '2027-01-05 09:00' 7)"
+assertEq "주기 90: 세 번 실패하고 29일 뒤" exhausted "$(decideAt '2027-01-27 15:30' 90)"
+assertEq "주기 90: 세 번 실패하고 30일 뒤" run "$(decideAt '2027-01-28 09:00' 90)"
+echo "2026-12 3" > "${STATE}/failures"
+assertEq "옛 꼴의 실패 기록: 세지 않음" run "$(decideAt '2026-12-30 15:30' 30)"
+
+#--------------------------------------------------------------------------
+# 2. 후보 없음 · 재료 · 권한 · 주기 안
+#--------------------------------------------------------------------------
+echo "2. 후보 없음 · 재료 · 권한 · 주기 안"
 
 checkoutState() {
   fixtureGit "${HOME_DIR}/checkout" status --porcelain
@@ -393,12 +483,14 @@ for name in repo changelog; do
 done
 
 runCheck "${WEDNESDAY}"
-assertTrue "이번 달 완료: 넘김" said "이미 끝남"
-assertEq "이번 달 완료: 모델을 부르지 않음" 0 "$(countCalls repo)"
+assertTrue "주기 안: 넘김" said "주기 (30일) 가 되지 않음 — 다음 점검 1월 28일쯤"
+assertEq "주기 안: 모델을 부르지 않음" 0 "$(countCalls repo)"
 runCheck "${WEDNESDAY}" --force
-assertEq "이번 달 완료: --force 는 돌림" 1 "$(countCalls repo)"
-runCheck "${NEXT_MONTH}"
-assertEq "달이 바뀌면 다시 돎" 1 "$(countCalls repo)"
+assertEq "주기 안: --force 는 돌림" 1 "$(countCalls repo)"
+runCheck "${NEXT_PERIOD}"
+assertEq "마지막으로 끝난 날 (--force) 에서 29일: 넘김" 0 "$(countCalls repo)"
+runCheck "$(( NEXT_PERIOD + 86400 ))"
+assertEq "주기가 지나면 다시 돎" 1 "$(countCalls repo)"
 
 #--------------------------------------------------------------------------
 # 3. 밤 · 주말 · 겹친 실행 · 잠금
@@ -475,7 +567,7 @@ assertTrue "보고서: CHANGELOG 줄" fileContains "${STATE}/report.md" "Brand n
 assertTrue "보고서: 확인하지 못한 항목" fileContains "${STATE}/report.md" "점검 표 2번째 줄: 재료가 모자람"
 assertTrue "보고서: health.sh 의 확인 불가" fileContains "${STATE}/report.md" "CI 결과 확인 불가"
 assertEq "보고서: 지적마다 붙일 한 줄" 2 "$(grep -c '^claude "/harness-improve:harness-improve .*"$' "${STATE}/report.md")"
-assertTrue "보고서: 붙일 한 줄에 대상" fileContains "${STATE}/report.md" "alpha 플러그인의 ${SKILL_PATH} — 월간 점검 후보 (모순 해결)"
+assertTrue "보고서: 붙일 한 줄에 대상" fileContains "${STATE}/report.md" "alpha 플러그인의 ${SKILL_PATH} — 하네스 점검 후보 (모순 해결)"
 grep '^claude ' "${STATE}/report.md" > "${ROOT}/commands.sh"
 assertTrue "보고서: 붙일 한 줄이 셸 문법에 맞음" bash -n "${ROOT}/commands.sh"
 assertTrue "보고서: 붙일 한 줄에 모델 글 없음" fileNotContains "${ROOT}/commands.sh" "${MODEL_TEXT}"
@@ -487,7 +579,7 @@ assertTrue "메일: 홈 경로 없음" fileNotContains "${FAKE_DIR}/mail-prompt"
 assertEq "메일: 본문 뒤에 지시문이 없음" "</mail-body>" "$(tail -n 1 "${FAKE_DIR}/mail-prompt")"
 assertTrue "메일: 보낸 뒤 남은 메일 없음" test ! -e "${STATE}/pending-mail"
 
-runCheck "${NEXT_MONTH}"
+runCheck "$(( TUESDAY + 7 * 86400 ))" --force   # CHANGELOG 줄이 아직 보는 범위 (40일) 안인 때
 assertTrue "같은 지적: 이미 알린 것으로" said "새 지적 0건 · 이미 알린 지적 2건"
 assertEq "같은 지적: 메일 없음" 0 "$(countCalls mail)"
 assertTrue "같은 지적: 보고서에는 실림" fileContains "${STATE}/report.md" "${MODEL_TEXT} 추천"
@@ -642,34 +734,41 @@ resetWorld
 enableCheck
 echo login > "${FAKE_DIR}/repo-mode"
 runCheck "${TUESDAY}"
-assertTrue "로그인: 이유" said "Claude 로그인이 풀렸거나 거절됨 (이번 달 1번째)"
+assertTrue "로그인: 이유" said "Claude 로그인이 풀렸거나 거절됨 (1번째)"
+assertEq "로그인: 이유와 할 일을 메뉴 막대용으로 남김" "${TUESDAY}|Claude 로그인이 풀렸거나 거절됨|터미널에서 claude 를 열어 /login 으로 다시 로그인합니다." "$(tr '\t' '|' < "${STATE}/last-failure")"
 assertTrue "로그인: 완료로 적지 않음" test ! -e "${STATE}/last-success"
 echo limit > "${FAKE_DIR}/repo-mode"
 runCheck "${TUESDAY}"
-assertTrue "한도: 이유" said "비용 상한에 닿음 (이번 달 2번째)"
+assertTrue "한도: 이유" said "비용 상한에 닿음 (2번째)"
 assertEq "두 번째까지: 메일 없음" 0 "$(countCalls mail)"
 echo noshape > "${FAKE_DIR}/repo-mode"
 runCheck "${WEDNESDAY}"
-assertTrue "형식: 이유" said "정해진 형식이 아님 (이번 달 3번째)"
+assertTrue "형식: 이유" said "정해진 형식이 아님 (3번째)"
 assertEq "세 번째: 메일 한 통" 1 "$(countCalls mail)"
 assertTrue "세 번째: 메일에 이유" fileContains "${FAKE_DIR}/mail-prompt" "마지막 이유: Claude 의 결과가 정해진 형식이 아님"
+assertTrue "세 번째: 메일에 쉬는 날" fileContains "${FAKE_DIR}/mail-prompt" "3번 실패해 1월 29일 전까지"
+assertEq "세 번째: 센 시각이 마지막 실패로" "${WEDNESDAY} 3" "$(cat "${STATE}/failures")"
 assertTrue "세 번째: gave-up 표시" test -f "${STATE}/gave-up"
 runCheck "${WEDNESDAY}"
-assertTrue "그 뒤: 넘김" said "세 번 실패함"
+assertTrue "그 뒤: 넘김" said "세 번 실패해 쉬는 중"
 assertEq "그 뒤: 모델을 부르지 않음" 0 "$(countCalls repo)"
 echo garbage > "${FAKE_DIR}/repo-mode"
-runCheck "${WEDNESDAY}" --force
-assertTrue "--force: 실패 횟수를 넘겨 돌림" said "이번 달 4번째"
+runCheck "$(( WEDNESDAY + 86400 ))" --force
+assertEq "--force: 쉬는 날이 늘지 않음" "${WEDNESDAY} 4" "$(cat "${STATE}/failures")"
+assertTrue "--force: 실패 횟수를 넘겨 돌림" said "(4번째)"
 assertEq "--force: 실패 메일을 되풀이하지 않음" 0 "$(countCalls mail)"
 rm "${FAKE_DIR}/repo-mode"
-runCheck "${NEXT_MONTH}"
-assertTrue "다음 달 성공: gave-up 을 지움" test ! -e "${STATE}/gave-up"
-assertTrue "다음 달 성공: 실패 횟수를 지움" test ! -e "${STATE}/failures"
+runCheck "${NEXT_PERIOD}"
+assertEq "세 번째 실패에서 29일: 아직 쉼" 0 "$(countCalls repo)"
+runCheck "$(( NEXT_PERIOD + 86400 ))"
+assertTrue "쉰 뒤 성공: last-failure 를 지움" test ! -e "${STATE}/last-failure"
+assertTrue "쉰 뒤 성공: gave-up 을 지움" test ! -e "${STATE}/gave-up"
+assertTrue "쉰 뒤 성공: 실패 횟수를 지움" test ! -e "${STATE}/failures"
 
 resetWorld
 enableCheck
 echo hang > "${FAKE_DIR}/repo-mode"
-EXTRA_ENV=(HARNESS_MONTHLY_CHECK_READ_SECONDS=1)
+EXTRA_ENV=(HARNESS_CHECK_READ_SECONDS=1)
 started=${SECONDS}
 runCheck "${TUESDAY}"
 assertTrue "끝나지 않는 claude: 제한 시간에 끊김" test $(( SECONDS - started )) -lt 20
@@ -677,16 +776,30 @@ assertTrue "끝나지 않는 claude: 이유" said "제한 시간 안에 끝나�
 
 resetWorld
 enableCheck
-EXTRA_ENV=(HARNESS_MONTHLY_CHECK_CLAUDE=no-such-claude)
+EXTRA_ENV=(HARNESS_CHECK_CLAUDE=no-such-claude)
 runCheck "${TUESDAY}"
 assertTrue "claude 없음: 이유" said "claude 명령 없음"
-EXTRA_ENV=(HARNESS_MONTHLY_CHECK_REPO_URL="${ROOT}/no-such-repo")
+EXTRA_ENV=(HARNESS_CHECK_REPO_URL="${ROOT}/no-such-repo")
 runCheck "${TUESDAY}"
-assertTrue "clone 실패: 이유" said "저장소를 받지 못함 (이번 달 2번째)"
-EXTRA_ENV=(HARNESS_MONTHLY_CHECK_REPO_URL="https://127.0.0.1:1/repo")
+assertTrue "clone 실패: 이유" said "저장소를 받지 못함 (2번째)"
+EXTRA_ENV=(HARNESS_CHECK_REPO_URL="https://127.0.0.1:1/repo")
 runCheck "${TUESDAY}"
 assertTrue "네트워크 없음: 구분" said "네트워크에 닿지 않음"
-assertEq "네트워크 없음: 횟수에 넣지 않음" "2026-12 2" "$(cat "${STATE}/failures")"
+assertEq "네트워크 없음: 횟수에 넣지 않음" "${TUESDAY} 2" "$(cat "${STATE}/failures")"
+assertTrue "네트워크 없음: 메뉴 막대용 이유는 남김" fileContains "${STATE}/last-failure" "네트워크에 닿지 않음"
+
+# python3 없음 — 장비의 python3 를 숨길 수 없어, 찾는 이름만 바꾼 사본으로 돌린다
+resetWorld
+enableCheck
+sed 's/command -v python3/command -v no-such-python3/' "${SCRIPTS}/harness-check.sh" > "${DOTFILES_DIR}/scripts/no-python.sh"
+ln -sf "${DOTFILES_DIR}/scripts/no-python.sh" "${LAUNCHER}"
+runCheck "${TUESDAY}"
+assertEq "python3 없음: gave-up" "python3 명령 없음" "$(cat "${STATE}/gave-up")"
+assertTrue "python3 없음: 메뉴 막대용 이유" fileContains "${STATE}/last-failure" "${TUESDAY}"$'\t'"python3 명령 없음"
+ln -sf "${DOTFILES_DIR}/scripts/harness-check.sh" "${LAUNCHER}"
+writeStamp last-success '2026-12-28 15:30'
+runCheck "${TUESDAY}"
+assertTrue "python3 가 돌아옴: 점검할 때가 아니어도 표시를 지움" test ! -e "${STATE}/gave-up" -a ! -e "${STATE}/last-failure"
 
 checksFile="${MARKET}/plugins/harness-improve/skills/harness-improve/references/checks.md"
 
@@ -712,18 +825,83 @@ echo login > "${FAKE_DIR}/changelog-mode"
 runCheck "${TUESDAY}"
 assertTrue "나머지 결과는 살아 있음" said "새 지적 1건"
 assertTrue "완료로 적음" test -f "${STATE}/last-success"
+assertEq "CHANGELOG 읽기 실패를 셈" "${TUESDAY} 1" "$(cat "${STATE}/changelog-failed")"
+assertTrue "읽지 못했으면 last-changelog 를 적지 않음" test ! -e "${STATE}/last-changelog"
 assertTrue "보고서에 CHANGELOG 확인 불가" fileContains "${STATE}/report.md" "- CHANGELOG 확인 불가 (Claude 로그인이 풀렸거나 거절됨)"
 assertTrue "메일에 CHANGELOG 확인 불가" fileContains "${FAKE_DIR}/mail-prompt" "CHANGELOG 확인 불가"
-EXTRA_ENV=(HARNESS_MONTHLY_CHECK_CHANGELOG_URL="${ROOT}/no-such-repo")
+EXTRA_ENV=(HARNESS_CHECK_CHANGELOG_URL="${ROOT}/no-such-repo")
 runCheck "${TUESDAY}" --force
-assertEq "같은 달에 또 실패: 메일 없음" 0 "$(countCalls mail)"
-runCheck "${NEXT_MONTH}"
-assertEq "두 달 이어 실패: 메일 한 통" 1 "$(countCalls mail)"
-assertTrue "두 달 이어 실패: 제목" fileContains "${FAKE_DIR}/mail-prompt" "subject: 하네스 월간 점검: CHANGELOG 확인 불가"
+assertEq "같은 주기에 또 실패: 메일 없음" 0 "$(countCalls mail)"
+assertEq "같은 주기에 또 실패: 세지 않음" "${TUESDAY} 1" "$(cat "${STATE}/changelog-failed")"
+runCheck "${NEXT_PERIOD}"
+assertEq "두 주기 이어 실패: 메일 한 통" 1 "$(countCalls mail)"
+assertTrue "두 주기 이어 실패: 제목" fileContains "${FAKE_DIR}/mail-prompt" "subject: 하네스 점검: CHANGELOG 확인 불가"
+assertTrue "두 주기 이어 실패: 문구" fileContains "${FAKE_DIR}/mail-prompt" "CHANGELOG 확인 불가 (두 번 넘게 이어짐)"
 EXTRA_ENV=()
 rm "${FAKE_DIR}/changelog-mode"
-runCheck "${TWO_MONTHS}"
+runCheck "${TWO_PERIODS}"
 assertTrue "다시 성공: 이어진 기록을 지움" test ! -e "${STATE}/changelog-failed"
+assertTrue "다시 성공: 읽은 시각을 적음" fileContains "${STATE}/last-changelog" "${TWO_PERIODS}"
+
+# 인자: 이름, 주기, 마지막으로 읽은 날에서 지난 날수 (빈 값이면 읽은 적 없음), 기대하는 날수
+assertRecentDays() {
+  resetWorld
+  runCheck "${TUESDAY}" --enable --every "${2}"
+  [[ -z "${3}" ]] || echo "$(( TUESDAY - ${3} * 86400 )) x" > "${STATE}/last-changelog"
+  runCheck "${TUESDAY}" --force
+  assertTrue "보는 범위: ${1}" fileContains "${FAKE_DIR}/changelog-prompt" "최근 ${4}일에 추가된 줄"
+}
+
+assertRecentDays "주기 7 · 읽은 적 없음 → 적어도 35일" 7 "" 40
+assertRecentDays "주기 90 · 읽은 적 없음" 90 "" 95
+assertRecentDays "주기 30 · 30일 전에 읽음" 30 30 40
+assertRecentDays "주기 30 · 읽기 실패로 45일 전에 읽음" 30 45 50
+assertTrue "보는 범위: 넓어진 만큼 줄이 더 들어감" fileContains "${FAKE_DIR}/changelog-cwd/recent.txt" "Added alpha-skill support"
+
+#--------------------------------------------------------------------------
+# 8-1. 안 본 지적 · 보고서 열기 · 메뉴 막대 다시 그리기
+#--------------------------------------------------------------------------
+echo "8-1. 안 본 지적 · 보고서 열기 · 메뉴 막대 다시 그리기"
+resetWorld
+runCheck "${TUESDAY}" --open
+assertTrue "보고서 없음: 열지 않고 말함" said "아직 보고서가 없습니다"
+runCheck "${TUESDAY}" --report
+assertTrue "보고서 없음: --report 도 말함" said "아직 보고서가 없습니다"
+assertTrue "보고서 없음: 상태 폴더를 만들지 않음" test ! -e "${STATE}"
+assertTrue "SwiftBar 가 없음: 다시 그리지 않음" test ! -e "${FAKE_DIR}/open-args"
+
+touch "${FAKE_DIR}/swiftbar-running"
+enableCheck
+assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=harness-check unlocked" "$(cat "${FAKE_DIR}/open-args")"
+rm "${FAKE_DIR}/open-args"
+writeFinding "${SKILL_PATH}"
+runCheck "${TUESDAY}"
+assertEq "점검: 시작할 때와 잠금을 푼 뒤에 다시 그림" "locked unlocked" "$(awk '{ print $NF }' "${FAKE_DIR}/open-args" | paste -sd ' ' -)"
+assertEq "새 지적: 안 본 것 1건" "모순 해결|alpha|${SKILL_PATH}" "$(cat "${STATE}/unread")"
+assertEq "안 본 지적 파일 600" 600 "$(fileMode "${STATE}/unread")"
+runCheck "${WEDNESDAY}" --force
+assertTrue "안 본 채 다시 점검: 이미 알린 지적이지만" said "새 지적 0건"
+assertEq "안 본 채 다시 점검: 안 본 것으로 남음" 1 "$(grep -c . "${STATE}/unread")"
+touch "${FAKE_DIR}/open-fails"
+rc=0
+runCheck "${WEDNESDAY}" --open || rc=$?
+assertEq "열기 실패: exit 1, 안 본 것 그대로" "1 1" "${rc} $(grep -c . "${STATE}/unread")"
+rm "${FAKE_DIR}/open-fails" "${FAKE_DIR}/open-args"
+runCheck "${WEDNESDAY}" --open
+assertEq "열기: 텍스트로 연 뒤 다시 그림" "-t ${STATE}/report.md unlocked|-g swiftbar://refreshplugin?name=harness-check unlocked" "$(paste -sd '|' "${FAKE_DIR}/open-args")"
+assertTrue "열기: 안 본 표시를 지움" test ! -e "${STATE}/unread"
+runCheck "${WEDNESDAY}" --force
+assertTrue "본 지적: 다시 점검해도 안 본 것이 되지 않음" test ! -e "${STATE}/unread"
+echo "key" > "${STATE}/unread"
+runCheck "${WEDNESDAY}" --disable
+runCheck "${WEDNESDAY}" --report
+assertTrue "꺼진 장비 --report: 보고서를 출력" said "# 하네스 점검 보고서"
+assertTrue "꺼진 장비 --report: 안 본 표시를 지움" test ! -e "${STATE}/unread"
+enableCheck
+echo "key" > "${STATE}/unread"
+echo '{"findings":[],"unchecked":[]}' > "${FAKE_DIR}/repo.json"
+runCheck "${WEDNESDAY}" --force
+assertTrue "보고서에서 사라진 지적: 안 본 표시도 지움" test ! -e "${STATE}/unread"
 
 #--------------------------------------------------------------------------
 # 9. 메일 실패 뒤 다시 보내기
@@ -740,11 +918,11 @@ assertTrue "못 보냄: 점검은 완료" test -f "${STATE}/last-success"
 runCheck "${SATURDAY}"
 assertEq "주말: 다시 보내지 않음" 0 "$(countCalls mail)"
 writeFinding ""
-runCheck "${NEXT_MONTH}"
-assertEq "계속 못 보냄: 다음 달 메일에 이어 붙여도 명령은 한 줄" 1 "$(grep -cxF -- "${MAIL_COMMAND}" "${STATE}/pending-mail")"
+runCheck "${NEXT_PERIOD}"
+assertEq "계속 못 보냄: 다음 메일에 이어 붙여도 명령은 한 줄" 1 "$(grep -cxF -- "${MAIL_COMMAND}" "${STATE}/pending-mail")"
 assertTrue "계속 못 보냄: 지난 지적이 남음" fileContains "${STATE}/pending-mail" "- 모순 해결 · alpha · ${SKILL_PATH}"
 rm "${FAKE_DIR}/mail-mode"
-runCheck "$(( NEXT_MONTH + 86400 ))"
+runCheck "$(( NEXT_PERIOD + 86400 ))"
 assertEq "다음 평일: 메일만 다시 (모델은 돌지 않음)" "mail" "$(cat "${FAKE_DIR}/calls")"
 assertTrue "다시 보냄: 메일을 지움" test ! -e "${STATE}/pending-mail"
 assertTrue "다시 보냄: 표시를 지움" test ! -e "${STATE}/mail-failed"
@@ -754,10 +932,10 @@ assertTrue "다시 보냄: 표시를 지움" test ! -e "${STATE}/mail-failed"
 #--------------------------------------------------------------------------
 echo "10. machine.sh 의 WARN"
 
-# launchd 틀이 없는 가짜 저장소를 주고, 하네스 월간 점검 줄만 남긴다
+# launchd 틀이 없는 가짜 저장소를 주고, 하네스 점검 줄만 남긴다
 runMachine() {
   env -i HOME="${HOME_DIR}" MACHINE_HOME="${HOME_DIR}" DOTFILES="${DOTFILES_DIR}" PATH="${TEST_PATH}" \
-    /bin/bash "${REPO}/.claude/skills/dotfiles-doctor/scripts/machine.sh" 2>"${OUT}/machine-stderr" | grep '하네스 월간 점검' > "${OUT}/machine" || true
+    /bin/bash "${REPO}/.claude/skills/dotfiles-doctor/scripts/machine.sh" 2>"${OUT}/machine-stderr" | grep '하네스 점검' > "${OUT}/machine" || true
 }
 
 resetWorld
@@ -765,7 +943,7 @@ mkdir -p "${STATE}" "$(dirname "${ENABLED}")"
 echo "2026-12-29 이유" > "${STATE}/gave-up"
 runMachine
 assertEq "꺼진 장비: 아무 말 없음" "" "$(cat "${OUT}/machine")"
-touch "${ENABLED}"
+echo 30 > "${ENABLED}"
 date +%s > "${STATE}/enabled-at"
 runMachine
 assertEq "gave-up: WARN" 1 "$(grep -c '^\[WARN\].*멈춰 있음: 2026-12-29 이유' "${OUT}/machine")"
@@ -778,13 +956,211 @@ assertEq "mail-failed: WARN" 1 "$(grep -c '^\[WARN\].*메일로 알리지 못함
 rm "${STATE}/mail-failed"
 echo $(( $(date +%s) - 50 * 86400 )) > "${STATE}/enabled-at"
 runMachine
-assertEq "40일 넘음: WARN" 1 "$(grep -c '^\[WARN\].*50일 넘게 끝난 적 없음' "${OUT}/machine")"
+assertEq "주기 30 · 50일: WARN" 1 "$(grep -c '^\[WARN\].*50일 넘게 끝난 적 없음' "${OUT}/machine")"
+
+# 주기 + 10일을 넘어야 WARN 이다. 빈 켜짐 파일은 30 으로 본다
+for period in 7 "" 90; do
+  echo "${period}" > "${ENABLED}"
+  limit=$(( ${period:-30} + 10 ))
+  echo $(( $(date +%s) - limit * 86400 )) > "${STATE}/enabled-at"
+  runMachine
+  assertEq "주기 '${period}' · ${limit}일: WARN 없음" "" "$(cat "${OUT}/machine")"
+  echo $(( $(date +%s) - (limit + 1) * 86400 )) > "${STATE}/enabled-at"
+  runMachine
+  assertEq "주기 '${period}' · $(( limit + 1 ))일: WARN" 1 "$(grep -c "^\[WARN\].*$(( limit + 1 ))일 넘게" "${OUT}/machine")"
+done
+
 echo "$(( $(date +%s) - 86400 )) 어제" > "${STATE}/last-success"
 runMachine
 assertEq "최근에 끝남: WARN 없음" "" "$(cat "${OUT}/machine")"
 rm "${ENABLED}"
 runMachine
 assertEq "켜짐 파일이 사라짐: WARN" 1 "$(grep -c '^\[WARN\].*켜짐 파일이 사라짐' "${OUT}/machine")"
+
+OLD_ENABLED="${HOME_DIR}/.config/dotfiles/harness-monthly-check"
+resetWorld
+mkdir -p "$(dirname "${ENABLED}")"
+touch "${OLD_ENABLED}"
+runMachine
+assertEq "옛 켜짐 파일만: WARN 과 켜는 명령" 1 "$(grep -c '^\[WARN\] 이름이 바뀌어 하네스 점검이 돌지 않음 — 켜기: harness-check --enable, 옛 켜짐 파일은 지우기' "${OUT}/machine")"
+enableCheck
+date +%s > "${STATE}/enabled-at"
+runMachine
+assertEq "둘 다 있음: 조용히" "" "$(cat "${OUT}/machine")"
+
+#--------------------------------------------------------------------------
+# 11. 메뉴 막대 플러그인 — macOS 의 date 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
+#--------------------------------------------------------------------------
+echo "11. 메뉴 막대 플러그인"
+
+# 인자: 지금 (epoch)
+runPlugin() {
+  env -i HOME="${HOME_DIR}" TZ=UTC HARNESS_CHECK_NOW="${1}" /bin/bash "${REPO}/swiftbar/harness-check.5m.sh" > "${OUT}/menu" 2>"${OUT}/menu-stderr"
+}
+
+menuTitle() {
+  head -n 1 "${OUT}/menu"
+}
+
+menuHas() {
+  grep -qxF -- "${1}" "${OUT}/menu"
+}
+
+menuLacks() {
+  ! grep -qF -- "${1}" "${OUT}/menu"
+}
+
+# 인자: 'YYYY-MM-DD HH:MM', 이유, 할 일
+writeLastFailure() {
+  printf '%s\t%s\t%s\n' "$(epochOf "${1}")" "${2}" "${3}" > "${STATE}/last-failure"
+}
+
+# 인자: 이름, 지금, 주기, 기대하는 날짜. 메뉴와 보조 스크립트의 셈이 같은지도 본다
+assertNext() {
+  local now
+  now="$(epochOf "${2}")"
+  echo "${3}" > "${ENABLED}"
+  runPlugin "${now}"
+  assertTrue "다음 (${1}): ${4}" fileContains "${OUT}/menu" "다음: ${4}쯤"
+  assertEq "다음 (${1}): 보조 스크립트와 같음" "${4}" "$(TZ=UTC python3 -I "${SCRIPTS}/harness-check.py" next-date "${STATE}" "${now}" "${3}")"
+}
+
+testPlugin() {
+  local item="bash=${LAUNCHER}"
+
+  resetWorld
+  runPlugin "${TUESDAY}"
+  assertEq "꺼짐: 출력 없음" "" "$(cat "${OUT}/menu" "${OUT}/menu-stderr")"
+  assertTrue "꺼짐: 상태 폴더를 만들지 않음" test ! -e "${STATE}"
+
+  enableCheck
+  runPlugin "${TUESDAY}"
+  assertEq "켠 직후: 아이콘만" ":checklist:" "$(menuTitle)"
+  assertTrue "켠 직후: 점검한 적 없음" menuHas "아직 점검한 적 없음 · 다음: 12월 29일쯤 | color=gray"
+  assertTrue "켠 직후: 보고서는 누를 수 없음" menuHas "보고서 열기 (아직 없음) | color=gray"
+
+  writeStamp last-success '2026-12-29 13:45'
+  touch "${STATE}/report.md"
+  runPlugin "${TUESDAY}"
+  assertEq "평소: 아이콘만" ":checklist:" "$(menuTitle)"
+  assertTrue "평소: 새 지적 없음" menuHas "새 지적 없음"
+  assertTrue "평소: 마지막과 다음" menuHas "마지막 점검: 12월 29일 13:45 · 다음: 1월 28일쯤 | color=gray"
+  assertTrue "평소: 보고서 열기" menuHas "보고서 열기 | ${item} param1=--open terminal=false refresh=true"
+  assertTrue "평소: 지금 점검하기" menuHas "지금 점검하기 (약 3분, \$3~6) | ${item} param1=--force terminal=false refresh=true"
+  assertTrue "평소: 지금 주기에 체크" menuHas "--30일 | ${item} param1=--enable param2=--every param3=30 terminal=false refresh=true checked=true"
+  assertEq "평소: 체크는 하나" 1 "$(grep -c 'checked=true' "${OUT}/menu")"
+  assertEq "평소: 고를 주기" "--7일 --14일 --30일 --90일" "$(grep -- '^--[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
+  assertTrue "평소: 로그 열기" menuHas "로그 열기 | bash=/usr/bin/open param1=-t param2=${LOG} terminal=false"
+  assertTrue "평소: 끄기" menuHas "이 장비에서 끄기 | ${item} param1=--disable terminal=false refresh=true"
+  assertTrue "평소: 주황 없음" menuLacks orange
+
+  echo 21 > "${ENABLED}"
+  runPlugin "${TUESDAY}"
+  assertEq "사용자 지정 주기: 맨 위에 체크로" "--21일 --7일 --14일 --30일 --90일" "$(grep -- '^--[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
+  assertTrue "사용자 지정 주기: 체크" menuHas "--21일 | ${item} param1=--enable param2=--every param3=21 terminal=false refresh=true checked=true"
+  echo "008" > "${ENABLED}"
+  runPlugin "${TUESDAY}"
+  assertTrue "깨진 주기: 30일로" menuHas "주기: 30일"
+  echo 30 > "${ENABLED}"
+
+  printf 'a|b|c\nd|e|f\n' > "${STATE}/unread"
+  runPlugin "${TUESDAY}"
+  assertEq "새 지적: 수" "2 | sfimage=checklist" "$(menuTitle)"
+  assertTrue "새 지적: 건수 줄" menuHas "새 지적 2건"
+
+  mkdir "${STATE}/lock"
+  echo "$$" > "${STATE}/lock/pid"
+  epochOf '2026-12-29 15:28' > "${STATE}/lock/started"
+  runPlugin "${TUESDAY}"
+  assertEq "도는 중: 진행 표시" "점검 중… | sfimage=progress.indicator" "$(menuTitle)"
+  assertTrue "도는 중: 누를 수 없음" menuHas "점검 중… (15:28 시작) | color=gray"
+  assertTrue "도는 중: 지금 점검하기가 없음" menuLacks "지금 점검하기"
+  epochOf '2026-12-29 13:29' > "${STATE}/lock/started"
+  runPlugin "${TUESDAY}"
+  assertTrue "2시간 넘은 잠금: 도는 중이 아님" menuLacks "점검 중"
+  epochOf '2026-12-29 15:28' > "${STATE}/lock/started"
+  bash -c 'echo $$' > "${STATE}/lock/pid"
+  runPlugin "${TUESDAY}"
+  assertTrue "죽은 잠금: 도는 중이 아님" menuLacks "점검 중"
+  rm -r "${STATE}/lock"
+
+  writeLastFailure '2026-12-29 15:20' "Claude 로그인이 풀렸거나 거절됨" "터미널에서 claude 를 열어 /login 으로 다시 로그인합니다."
+  writeStamp failures '2026-12-29 15:20' 2
+  echo "2026-12-29 15:20 이유" > "${STATE}/mail-failed"
+  runPlugin "${TUESDAY}"
+  assertEq "로그인 실패: 주황과 수" "2 | sfimage=checklist sfcolor=orange" "$(menuTitle)"
+  assertTrue "로그인 실패: 이유" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
+  assertTrue "로그인 실패: 할 일" menuHas "터미널에서 claude 를 열어 /login 으로 다시 로그인합니다. | color=gray"
+  assertTrue "로그인 실패: 때와 횟수" menuHas "오늘 15:20, 2번째 실패 | color=gray"
+  assertTrue "메일 실패" menuHas "메일을 보내지 못함 (다음 평일에 다시 보냄) | color=orange"
+  rm "${STATE}/mail-failed" "${STATE}/unread"
+  runPlugin "${TUESDAY}"
+  assertEq "실패: 안 본 지적이 없으면 주황 아이콘만" ":checklist: | sfcolor=orange" "$(menuTitle)"
+  runPlugin "$(epochOf '2026-12-30 15:21')"
+  assertEq "하루 지난 실패: 주기 안이면 띄우지 않음" ":checklist:" "$(menuTitle)"
+  runPlugin "$(epochOf '2027-01-28 09:00')"
+  assertTrue "하루 지난 실패: 점검할 때가 됐으면 띄움" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
+
+  rm "${STATE}/last-success"
+  writeStamp failures '2026-12-29 15:20' 3
+  runPlugin "${WEDNESDAY}"
+  assertTrue "세 번 실패: 쉬는 날" menuHas "12월 29일 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
+
+  for reason in "네트워크에 닿지 않음" "python3 명령 없음"; do
+    writeLastFailure '2026-12-29 15:20' "${reason}" "할 일"
+    runPlugin "${TUESDAY}"
+    assertTrue "${reason}: 이유" menuHas "${reason} | color=orange"
+    assertTrue "${reason}: 횟수와 쉬는 날은 적지 않음" menuHas "오늘 15:20 | color=gray"
+  done
+
+  printf '%s\t이유 | bash=/x\r param1=y\t할 일 | color=red\n둘째 줄 | bash=/x\n' "${TUESDAY}" > "${STATE}/last-failure"
+  runPlugin "${TUESDAY}"
+  assertTrue "| 와 줄바꿈이 든 이유: 설정으로 읽히지 않음" menuHas "이유 · bash=/x  param1=y | color=orange"
+  assertTrue "| 가 든 할 일" menuHas "할 일 · color=red | color=gray"
+  assertTrue "둘째 줄은 넣지 않음" menuLacks "둘째 줄"
+
+  # 숫자 자리가 깨진 파일은 없는 것으로 본다
+  printf 'x[$(touch %s/hacked)]\t이유\t할 일\n' "${ROOT}" > "${STATE}/last-failure"
+  printf 'x 3\n' > "${STATE}/failures"
+  echo "099" > "${STATE}/last-success"
+  echo "어제" > "${STATE}/enabled-at"
+  runPlugin "${TUESDAY}"
+  assertEq "깨진 숫자: 평소 모양" ":checklist:" "$(menuTitle)"
+  assertTrue "깨진 숫자: 점검한 적 없음으로" menuHas "아직 점검한 적 없음 · 다음: 12월 29일쯤 | color=gray"
+  assertEq "깨진 숫자: 오류 없음" "" "$(cat "${OUT}/menu-stderr")"
+  assertTrue "깨진 숫자: 글을 실행하지 않음" test ! -e "${ROOT}/hacked"
+  rm "${STATE}/last-failure" "${STATE}/failures"
+
+  # 켠 시각과 마지막 성공 가운데 늦은 쪽에서 주기 + 10일
+  writeStamp last-success '2026-10-01 15:30'
+  writeStamp enabled-at '2026-11-19 15:30'
+  runPlugin "${TUESDAY}"
+  assertTrue "40일: 아직 오래되지 않음" menuLacks "끝난 점검 없음"
+  writeStamp enabled-at '2026-11-18 15:30'
+  runPlugin "${TUESDAY}"
+  assertTrue "41일: 오래됨" menuHas "41일째 끝난 점검 없음 | color=orange"
+
+  assertNext "지남" '2026-12-29 15:30' 30 "12월 29일"
+  assertNext "지났고 15:30 뒤" '2026-12-29 15:31' 30 "12월 30일"
+  assertNext "지났고 금요일 15:30 뒤" '2027-01-01 16:00' 30 "1월 4일"
+  assertNext "아침 (08시 · 09시를 8진수로 읽지 않음)" '2026-12-29 08:09' 30 "12월 29일"
+  writeStamp failures '2026-12-29 15:30' 3
+  assertNext "쉬는 중 · 주기 7" '2026-12-30 15:30' 7 "1월 5일"
+  assertNext "쉬는 중 · 주기 90" '2026-12-30 15:30' 90 "1월 28일"
+  assertNext "쉬는 날이 지남" '2027-01-05 09:00' 7 "1월 5일"
+  writeStamp last-success '2026-12-26 15:30'
+  assertNext "주기보다 쉬는 날이 늦음" '2026-12-30 15:30' 7 "1월 5일"
+  rm "${STATE}/failures"
+  assertNext "토요일에 걸림" '2026-12-30 15:30' 7 "1월 4일"
+  writeStamp last-success '2026-12-27 15:30'
+  assertNext "일요일에 걸림" '2026-12-30 15:30' 7 "1월 4일"
+}
+
+if /bin/date -r 0 -v+1d >/dev/null 2>&1; then
+  testPlugin
+else
+  echo "  건너뜀 — macOS 의 date 가 없음"
+fi
 
 echo
 echo "통과 ${passCount} · 실패 ${failCount}"

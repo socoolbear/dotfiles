@@ -1,16 +1,20 @@
-"""하네스 월간 점검 (scripts/harness-monthly-check.sh) 의 보조 스크립트 — 표 읽기 · 재료 · 결과 검증 · 중복 판정 · 보고서 · 메일 글.
+"""하네스 점검 (scripts/harness-check.sh) 의 보조 스크립트 — 표 읽기 · 재료 · 결과 검증 · 중복 판정 · 보고서 · 메일 글.
 
 셸이 하위 명령으로 부른다. 손으로 부르지 않는다. python3 표준 라이브러리만 쓴다 (macOS 기본 3.9 에서도 돈다).
 
-  decide <상태 폴더> <지금> <force 또는 빈 값>      run · closed (평일 낮이 아님) · done (이번 달 끝남) · exhausted (세 번 실패)
+<주기> 는 켜짐 파일에 적힌 일수다 (셸이 읽어 넘긴다).
+
+  decide <상태 폴더> <지금> <주기> <force 또는 빈 값>   run · closed (평일 낮이 아님) · waiting (주기가 되지 않음) · exhausted (세 번 실패해 쉬는 중)
+  next-date <상태 폴더> <지금> <주기>               다음 점검 날짜 (예: 1월 28일)
   reachable <주소>                                  그 호스트에 닿으면 0, 아니면 1 (로컬 경로는 늘 0)
-  prepare-repo <작업 폴더> <홈> <지금>              저장소 읽기의 재료 · 프롬프트. 점검 표를 못 읽으면 3
+  prepare-repo <작업 폴더> <홈> <지금> <주기>       저장소 읽기의 재료 · 프롬프트. 점검 표를 못 읽으면 3
   changelog-since <작업 폴더> <지금>                CHANGELOG 저장소를 어느 날부터 받을지
   prepare-changelog <작업 폴더> <지금>              CHANGELOG 읽기의 재료 · 프롬프트. ready 또는 none (볼 줄이 없음)
   check-result <작업 폴더> <읽기 이름> <종료 코드>  ok 또는 실패 이름
-  finish <작업 폴더> <상태 폴더> <지금> <CHANGELOG 읽기 결과> <걸린 초>   보고서 · 이미 알린 지적 · 보낼 메일 · 완료 표시. 요약 한 줄 출력
-  record-failure <상태 폴더> <지금> <실패 이름>     이번 달 실패를 센다. 세 번째면 메일 글과 gave-up. 이유 문구 출력
+  finish <작업 폴더> <상태 폴더> <지금> <주기> <CHANGELOG 읽기 결과> <걸린 초>   보고서 · 이미 알린 지적 · 안 본 지적 · 보낼 메일 · 완료 표시. 요약 한 줄 출력
+  record-failure <상태 폴더> <지금> <주기> <실패 이름>   실패를 세고 (network 는 세지 않음) 이유를 남긴다. 세 번째면 메일 글과 gave-up. 이유 문구 출력
 """
+import datetime
 import hashlib
 import json
 import os
@@ -27,18 +31,21 @@ CHECK_COLUMN = "점검"
 VERDICT_COLUMN = "후보 판정"
 
 MAX_FAILURES = 3
+MAX_REST_DAYS = 30
+SCHEDULE = (15, 30)   # launchd 가 부르는 시각 (launchd/com.socoolbear.harness-check.plist)
 MAX_FINDINGS = 30
 MAX_TEXT = 1500
 MAX_COMMITS = 40
 MAX_KNOWN_TARGETS = 100
 USAGE_MAX_DAYS = 10
-RECENT_DAYS = 35
+MIN_RECENT_DAYS = 35
+RECENT_MARGIN_DAYS = 5
 SHALLOW_MARGIN_DAYS = 30
 MAX_RECENT_LINES = 3000
 MAX_NAMED_LINES = 400
 DAY = 86400
 
-REPORT_PATH = "~/.local/state/harness-monthly-check/report.md"
+REPORT_PATH = "~/.local/state/harness-check/report.md"
 MAIL_COMMAND = f'claude "{REPORT_PATH} 를 읽고 /harness-improve:harness-improve 로 처리해줘"'
 
 FAILURES = {
@@ -47,8 +54,9 @@ FAILURES = {
     "timeout": ("Claude 가 제한 시간 안에 끝나지 않음", "잠시 뒤 다시 돌립니다."),
     "format": ("Claude 의 결과가 정해진 형식이 아님", "로그에서 결과를 확인합니다."),
     "clone": ("저장소를 받지 못함", "로그에서 git 의 오류를 확인합니다."),
-    "table": ("점검 항목 표를 읽지 못함 (checks.md 의 절이나 열이 바뀜)", "scripts/harness-monthly-check.py 의 표 읽기를 새 모양에 맞춥니다."),
+    "table": ("점검 항목 표를 읽지 못함 (checks.md 의 절이나 열이 바뀜)", "scripts/harness-check.py 의 표 읽기를 새 모양에 맞춥니다."),
     "command": ("claude 명령 없음", "Claude Code 설치와 PATH 를 확인합니다."),
+    "network": ("네트워크에 닿지 않음", "다음 평일에 다시 합니다."),
     "unknown": ("알 수 없는 오류", "로그를 확인합니다."),
 }
 
@@ -112,31 +120,68 @@ def format_time(epoch):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(epoch))
 
 
-def month_of(epoch):
-    return time.strftime("%Y-%m", time.localtime(epoch))
+def format_day(day):
+    return f"{day.month}월 {day.day}일"
+
+
+def day_of(epoch):
+    """현지 날짜. 주기는 시각이 아니라 날짜로 센다 — 시각으로 견주면 15:33 에 끝난 점검이 다음번에 하루 밀린다."""
+    return datetime.date.fromtimestamp(epoch)
+
+
+def days_between(earlier, later):
+    return (day_of(later) - day_of(earlier)).days
+
+
+def parse_epoch(text):
+    """epoch 초가 아니면 (옛 꼴 · 깨진 값) None."""
+    return int(text) if re.fullmatch(r"[1-9][0-9]{0,10}", text) else None
+
+
+def read_fields(path):
+    """빈칸으로 나눈 칸. 없으면 빈 목록."""
+    return read_text(path).split() if os.path.exists(path) else []
 
 
 # --- 할 때인가 -----------------------------------------------------------
 
 
-def read_failures(state, now):
-    """이번 달 실패 횟수."""
-    path = os.path.join(state, "failures")
-    fields = read_text(path).split() if os.path.exists(path) else []
+def read_counter(path):
+    """「<epoch> <횟수>」 를 읽는다. 없거나 꼴이 다르면 None."""
+    fields = read_fields(path)
 
-    if len(fields) == 2 and fields[0] == month_of(now) and fields[1].isdigit():
-        return int(fields[1])
+    if len(fields) != 2 or parse_epoch(fields[0]) is None or not re.fullmatch(r"[1-9][0-9]{0,3}", fields[1]):
+        return None
 
-    return 0
+    return int(fields[0]), int(fields[1])
+
+
+def rest_days(period):
+    """세 번 실패한 뒤 쉬는 날수. 주기가 길어도 한 달 넘게 쉬지 않는다."""
+    return min(period, MAX_REST_DAYS)
+
+
+def read_failures(state, now, period):
+    """(마지막으로 센 실패 epoch, 횟수). 그날에서 쉬는 날수가 지났으면 0 부터 다시 센다."""
+    counted = read_counter(os.path.join(state, "failures"))
+
+    if counted is None or days_between(counted[0], now) >= rest_days(period):
+        return now, 0
+
+    return counted
+
+
+def read_epoch(path):
+    """첫 칸의 epoch 초. 없거나 깨졌으면 None."""
+    fields = read_fields(path)
+    return parse_epoch(fields[0]) if fields else None
 
 
 def read_last_success(state):
-    path = os.path.join(state, "last-success")
-    fields = read_text(path).split() if os.path.exists(path) else []
-    return int(fields[0]) if fields and fields[0].isdigit() else None
+    return read_epoch(os.path.join(state, "last-success"))
 
 
-def decide(state, now, force):
+def decide(state, now, period, force):
     if force:
         return "run"
 
@@ -147,13 +192,36 @@ def decide(state, now, force):
 
     last_success = read_last_success(state)
 
-    if last_success is not None and month_of(last_success) == month_of(now):
-        return "done"
+    if last_success is not None and days_between(last_success, now) < period:
+        return "waiting"
 
-    if read_failures(state, now) >= MAX_FAILURES:
+    if read_failures(state, now, period)[1] >= MAX_FAILURES:
         return "exhausted"
 
     return "run"
+
+
+def next_date(state, now, period):
+    """저절로 도는 다음 날짜. 메뉴 막대 (swiftbar/harness-check.5m.sh) 는 python 을 부르지 않으므로 같은 셈을 따로 한다."""
+    local = time.localtime(now)
+    today = day_of(now)
+    days = [today + datetime.timedelta(days=1 if (local.tm_hour, local.tm_min) > SCHEDULE else 0)]
+    last_success = read_last_success(state)
+    last_counted, count = read_failures(state, now, period)
+
+    if last_success is not None:
+        days.append(day_of(last_success) + datetime.timedelta(days=period))
+
+    if count >= MAX_FAILURES:
+        days.append(day_of(last_counted) + datetime.timedelta(days=rest_days(period)))
+
+    day = max(days)
+
+    # 주말이면 월요일
+    if day.weekday() >= 5:
+        day += datetime.timedelta(days=7 - day.weekday())
+
+    return day
 
 
 def is_reachable(url):
@@ -348,7 +416,7 @@ def collect_commits(repo, plugins):
 
 def known_targets(home):
     """이미 알린 지적의 「판정 · 플러그인 · 경로」 — 모델이 같은 후보에 다른 경로를 적어 새 지적이 되는 것을 줄인다."""
-    seen = read_json(os.path.join(home, ".local/state/harness-monthly-check/seen.json"))
+    seen = read_json(os.path.join(home, ".local/state/harness-check/seen.json"))
     targets = []
 
     for key in seen if isinstance(seen, dict) else []:
@@ -396,7 +464,14 @@ def object_schema(properties, optional=()):
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
 
-def prepare_repo(work, home, now):
+def recent_days(state, now, period):
+    """CHANGELOG 의 추가 줄을 며칠 치 볼지 — 늦게 돌았거나 CHANGELOG 읽기만 실패한 회차의 줄도 다음 회차가 보게, 마지막으로 읽은 날부터 센다."""
+    last_read = read_epoch(os.path.join(state, "last-changelog"))
+    days = period if last_read is None else days_between(last_read, now)
+    return max(MIN_RECENT_DAYS, days) + RECENT_MARGIN_DAYS
+
+
+def prepare_repo(work, home, now, period):
     reading = os.path.join(work, "repo-read")
     repo = os.path.join(reading, "repo")
     materials = os.path.join(reading, "materials")
@@ -435,6 +510,7 @@ def prepare_repo(work, home, now):
         "rows": rows,
         "plugins": plugins,
         "unavailable": unavailable,
+        "recentDays": recent_days(os.path.join(home, ".local/state/harness-check"), now, period),
     })
     write_text(os.path.join(work, "out/repo.prompt.txt"), repo_prompt(rows, [f"materials/{name}" for name in sorted(os.listdir(materials))], known_targets(home)))
     write_json(os.path.join(work, "out/repo.schema.json"), repo_schema(rows, plugins))
@@ -457,7 +533,8 @@ def changelog_bases(work):
 
 
 def changelog_since(work, now):
-    earliest = min([now - RECENT_DAYS * DAY, *changelog_bases(work).values()])
+    days = read_json(os.path.join(work, "out/context.json"))["recentDays"]
+    earliest = min([now - days * DAY, *changelog_bases(work).values()])
     return time.strftime("%Y-%m-%d", time.gmtime(earliest - SHALLOW_MARGIN_DAYS * DAY))
 
 
@@ -499,12 +576,12 @@ def format_changelog(lines):
     return "".join(f"{number}: {text}\n" for number, text in lines)
 
 
-def changelog_prompt(rows):
+def changelog_prompt(rows, days):
     numbered = "\n".join(f"{row['row']}. {row['check']} → {row['verdict']}" for row in rows)
     return f"""이 폴더에는 Claude Code CHANGELOG 에 추가된 줄과 우리 플러그인 목록이 있다. 플러그인에 관련된 줄을 골라라.
 
 - plugins.json: 플러그인 이름 · 설명 · 스킬과 명령 이름
-- recent.txt: 최근 {RECENT_DAYS}일에 추가된 줄. 플러그인이 하는 일과 겹치는 공식 기능이 있는지 본다
+- recent.txt: 최근 {days}일에 추가된 줄. 플러그인이 하는 일과 겹치는 공식 기능이 있는지 본다
 - named/<플러그인>.txt: 그 플러그인을 마지막으로 고친 뒤 추가된 줄 가운데 플러그인 · 스킬 · 명령 이름이 든 줄 (없으면 파일이 없다)
 줄마다 맨 앞의 숫자가 CHANGELOG 줄 번호다.
 
@@ -529,20 +606,21 @@ def changelog_schema(rows, plugins):
 
 def prepare_changelog(work, now):
     context = read_json(os.path.join(work, "out/context.json"))
+    days = context["recentDays"]
     clone = os.path.join(work, "changelog-clone")
     reading = os.path.join(work, "changelog-read")
     bases = changelog_bases(work)
-    recent = added_lines(clone, now - RECENT_DAYS * DAY)
+    recent = added_lines(clone, now - days * DAY)
     notes = []
 
     if recent is None:
         recent = {}
-        notes.append(f"최근 {RECENT_DAYS}일의 CHANGELOG 추가 줄 (기준 커밋을 찾지 못함)")
+        notes.append(f"최근 {days}일의 CHANGELOG 추가 줄 (기준 커밋을 찾지 못함)")
 
     shown = dict(sorted(recent.items())[:MAX_RECENT_LINES])
 
     if len(recent) > len(shown):
-        notes.append(f"최근 {RECENT_DAYS}일의 CHANGELOG 추가 줄 가운데 오래된 {len(recent) - len(shown)}줄 (양이 많아 자름)")
+        notes.append(f"최근 {days}일의 CHANGELOG 추가 줄 가운데 오래된 {len(recent) - len(shown)}줄 (양이 많아 자름)")
 
     allowed = {}
     os.makedirs(os.path.join(reading, "named"), exist_ok=True)
@@ -576,7 +654,7 @@ def prepare_changelog(work, now):
         {field: plugin[field] for field in ("name", "description", "skills", "commands")} for plugin in context["plugins"]
     ])
     write_json(os.path.join(work, "out/changelog-lines.json"), {"notes": notes, "recent": shown, "named": allowed})
-    write_text(os.path.join(work, "out/changelog.prompt.txt"), changelog_prompt(context["rows"]))
+    write_text(os.path.join(work, "out/changelog.prompt.txt"), changelog_prompt(context["rows"], days))
     write_json(os.path.join(work, "out/changelog.schema.json"), changelog_schema(context["rows"], context["plugins"]))
     return "ready"
 
@@ -647,7 +725,7 @@ def list_objects(repo):
 
 
 def file_names_digest(objects, folder):
-    """파일을 더하거나 뺐을 때만 바뀌는 값 — 폴더 해시는 자주 고치는 플러그인에서 매달 바뀐다."""
+    """파일을 더하거나 뺐을 때만 바뀌는 값 — 폴더 해시는 자주 고치는 플러그인에서 점검 때마다 바뀐다."""
     return digest("\n".join(sorted(path for path in objects if path.startswith(folder + "/"))))
 
 
@@ -825,7 +903,7 @@ def finding_command(finding):
     if finding["source"] == "changelog":
         target += f" (Claude Code CHANGELOG {finding['changelogLine']}번째 줄 근처)"
 
-    return f'claude "/harness-improve:harness-improve {target} — 월간 점검 후보 ({finding["verdict"]}) 를 {REPORT_PATH} 의 {finding["number"]}번에서 읽고 다시 확인해 처리해줘"'
+    return f'claude "/harness-improve:harness-improve {target} — 하네스 점검 후보 ({finding["verdict"]}) 를 {REPORT_PATH} 의 {finding["number"]}번에서 읽고 다시 확인해 처리해줘"'
 
 
 def finding_section(finding):
@@ -849,7 +927,7 @@ def report_markdown(report):
     fresh = [finding for finding in report["findings"] if finding["new"]]
     known = [finding for finding in report["findings"] if not finding["new"]]
     lines = [
-        "# 하네스 월간 점검 보고서",
+        "# 하네스 점검 보고서",
         "",
         f"- 점검 시각: {report['generatedAt']}",
         f"- 점검한 커밋: {report['commit']}",
@@ -872,7 +950,6 @@ def report_markdown(report):
     lines += ["## 시간과 비용", "", f"- 전체 {report['seconds']}초"]
     lines += [f"- {READING_NAMES[name]}: {run['seconds']}초 · ${run['costUsd']:.2f}" for name, run in report["runs"].items()]
     return "\n".join(lines) + "\n"
-
 
 
 # --- 메일 · 상태 ---------------------------------------------------------
@@ -902,25 +979,45 @@ def finding_mail_line(finding):
     return "- " + " · ".join(parts)
 
 
-def update_changelog_streak(state, now, failed):
-    """CHANGELOG 읽기가 이어서 실패한 달을 적는다. 두 달째마다 (2 · 4 · …) 처음 한 번 True."""
+def update_changelog_streak(state, now, period, failed):
+    """CHANGELOG 읽기가 이어서 실패한 횟수를 적는다. 한 주기에 한 번만 세고 (손으로 여러 번 돌려도), 두 번째마다 (2 · 4 · …) True."""
     path = os.path.join(state, "changelog-failed")
 
     if not failed:
         remove_file(path)
         return False
 
-    months = read_text(path).split() if os.path.exists(path) else []
+    last_counted, count = read_counter(path) or (None, 0)
 
-    if month_of(now) in months:
+    if last_counted is not None and days_between(last_counted, now) < period:
         return False
 
-    months.append(month_of(now))
-    write_text(path, "\n".join(months) + "\n")
-    return len(months) % 2 == 0
+    write_text(path, f"{now} {count + 1}\n")
+    return (count + 1) % 2 == 0
 
 
-def finish(work, state, now, changelog_outcome, seconds):
+def update_unread(state, findings):
+    """아직 안 본 지적의 열쇠를 한 줄씩 적는다 — 새 지적과, 지난번에도 안 본 채 남아 있던 지적. 메뉴 막대가 줄 수를 센다."""
+    path = os.path.join(state, "unread")
+    previous = read_text(path).splitlines() if os.path.exists(path) else []
+    unread = []
+
+    for finding in findings:
+        key = finding["key"]
+
+        if finding["new"]:
+            unread.append(key)
+        elif key in previous:
+            previous.remove(key)   # 한 파일에 지적이 여럿이면 열쇠가 같다 — 안 본 수만큼만 남긴다
+            unread.append(key)
+
+    if unread:
+        write_text(path, "\n".join(unread) + "\n")
+    else:
+        remove_file(path)
+
+
+def finish(work, state, now, period, changelog_outcome, seconds):
     context = read_json(os.path.join(work, "out/context.json"))
     repo = os.path.join(work, "repo-read/repo")
     objects = list_objects(repo)
@@ -980,16 +1077,17 @@ def finish(work, state, now, changelog_outcome, seconds):
     }
     write_json(os.path.join(state, "report.json"), report)
     write_text(os.path.join(state, "report.md"), report_markdown(report))
+    update_unread(state, findings)
 
-    must_tell_changelog = update_changelog_streak(state, now, changelog_failed)
+    must_tell_changelog = update_changelog_streak(state, now, period, changelog_failed)
 
     if fresh or must_tell_changelog:
-        subject = f"하네스 월간 점검: 새 지적 {len(fresh)}건" if fresh else "하네스 월간 점검: CHANGELOG 확인 불가"
-        body = [f"하네스 월간 점검 결과입니다 ({format_time(now)}).", "", f"새 지적 ({len(fresh)}건)"]
+        subject = f"하네스 점검: 새 지적 {len(fresh)}건" if fresh else "하네스 점검: CHANGELOG 확인 불가"
+        body = [f"하네스 점검 결과입니다 ({format_time(now)}).", "", f"새 지적 ({len(fresh)}건)"]
         body += [finding_mail_line(finding) for finding in fresh] or ["- 없음"]
 
         if changelog_failed:
-            body += ["", "CHANGELOG 확인 불가" + (" (두 달 넘게 이어짐)" if must_tell_changelog else "")]
+            body += ["", "CHANGELOG 확인 불가" + (" (두 번 넘게 이어짐)" if must_tell_changelog else "")]
 
         body += ["", "근거와 추천은 이 장비의 보고서에 있습니다. 보고서를 읽고 처리를 시작하는 명령:", MAIL_COMMAND]
         write_pending_mail(state, subject, body)
@@ -998,23 +1096,40 @@ def finish(work, state, now, changelog_outcome, seconds):
         seen[finding["key"]] = told_entry(finding, seen.get(finding["key"]), now)
 
     write_json(seen_path, seen)
+
+    if not changelog_failed:
+        write_text(os.path.join(state, "last-changelog"), f"{now} {format_time(now)}\n")
+
     write_text(os.path.join(state, "last-success"), f"{now} {format_time(now)}\n")
     remove_file(os.path.join(state, "failures"))
     remove_file(os.path.join(state, "gave-up"))
+    remove_file(os.path.join(state, "last-failure"))
 
     costs = " · ".join(f"{READING_NAMES[name]} {run['seconds']}초 ${run['costUsd']:.2f}" for name, run in runs.items())
     result = f"새 지적 {len(fresh)}건 · 이미 알린 지적 {len(findings) - len(fresh)}건" if findings else "후보 없음"
     return f"{result} · 뺀 것 {rejected + truncated}건{' · CHANGELOG 확인 불가' if changelog_failed else ''} (전체 {seconds}초 · {costs})"
 
 
-def record_failure(state, now, name):
+def record_failure(state, now, period, name):
     reason, advice = FAILURES.get(name, FAILURES["unknown"])
-    count = read_failures(state, now) + 1
-    write_text(os.path.join(state, "failures"), f"{month_of(now)} {count}\n")
+    write_text(os.path.join(state, "last-failure"), f"{now}\t{reason}\t{advice}\n")
+
+    if name == "network":
+        return f"{reason} (횟수에 넣지 않음)"
+
+    last_counted, count = read_failures(state, now, period)
+
+    # 쉬는 동안 손으로 돌려 또 실패해도 쉬는 날이 늘지 않게, 시각은 세 번째 실패까지만 바꾼다
+    if count < MAX_FAILURES:
+        last_counted = now
+
+    count += 1
+    write_text(os.path.join(state, "failures"), f"{last_counted} {count}\n")
 
     if count == MAX_FAILURES:
-        write_pending_mail(state, "하네스 월간 점검: 이번 달에 세 번 실패", [
-            f"하네스 월간 점검이 이번 달에 {MAX_FAILURES}번 실패해 다음 달까지 저절로 다시 돌지 않습니다 ({format_time(now)}).",
+        resume = day_of(last_counted) + datetime.timedelta(days=rest_days(period))
+        write_pending_mail(state, f"하네스 점검: {MAX_FAILURES}번 실패", [
+            f"하네스 점검이 {MAX_FAILURES}번 실패해 {format_day(resume)} 전까지 저절로 다시 돌지 않습니다 ({format_time(now)}).",
             "",
             f"마지막 이유: {reason}",
             f"할 일: {advice}",
@@ -1024,19 +1139,21 @@ def record_failure(state, now, name):
         ])
         write_text(os.path.join(state, "gave-up"), f"{format_time(now)} {reason}\n")
 
-    return f"{reason} (이번 달 {count}번째)"
+    return f"{reason} ({count}번째)"
 
 
 def main():
     command, *args = sys.argv[1:]
 
     if command == "decide":
-        print(decide(args[0], int(args[1]), args[2]))
+        print(decide(args[0], int(args[1]), int(args[2]), args[3]))
+    elif command == "next-date":
+        print(format_day(next_date(args[0], int(args[1]), int(args[2]))))
     elif command == "reachable":
         sys.exit(0 if is_reachable(args[0]) else 1)
     elif command == "prepare-repo":
         try:
-            prepare_repo(args[0], args[1], int(args[2]))
+            prepare_repo(args[0], args[1], int(args[2]), int(args[3]))
         except TableError as error:
             print(f"점검 표: {error}", file=sys.stderr)
             sys.exit(3)
@@ -1047,9 +1164,9 @@ def main():
     elif command == "check-result":
         print(check_result(args[0], args[1], int(args[2])))
     elif command == "finish":
-        print(finish(args[0], args[1], int(args[2]), args[3], int(args[4])))
+        print(finish(args[0], args[1], int(args[2]), int(args[3]), args[4], int(args[5])))
     elif command == "record-failure":
-        print(record_failure(args[0], int(args[1]), args[2]))
+        print(record_failure(args[0], int(args[1]), int(args[2]), args[3]))
     else:
         sys.exit(f"알 수 없는 하위 명령: {command}")
 

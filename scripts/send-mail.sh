@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 예약 작업이 함께 쓰는 메일 보내기 — 주 1회 장비 점검 (machine-check-scheduled.sh) · 매일 자동 갱신 (dotfiles-auto-update.sh) · 하네스 월간 점검 (harness-monthly-check.sh) 이 부른다.
+# 예약 작업이 함께 쓰는 메일 보내기 — 주 1회 장비 점검 (machine-check-scheduled.sh) · 매일 자동 갱신 (dotfiles-auto-update.sh) · 하네스 점검 (harness-check.sh) 이 부른다.
 #
 # claude -p (모델 haiku, 도구는 Gmail 보내기 하나만 허용) 가 claude.ai 의 Gmail 커넥터로 보낸다.
 # 받는 주소는 git config user.email 이고, 명령 줄 · 로그 · 저장소에 적지 않는다 (프롬프트는 표준 입력으로 넘긴다).

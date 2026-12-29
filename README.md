@@ -34,9 +34,9 @@ make fresh
 | `make brew-scheduled-update-log` | 예약 갱신 작업 최근 로그 출력 |
 | `make auto-update` | dotfiles · 플러그인 자동 갱신을 지금 즉시 실행 (안전할 때만 받음) |
 | `make auto-update-log` | 자동 갱신 상태와 최근 로그 출력 |
-| `make harness-check` | 하네스 월간 점검을 지금 즉시 실행 (켠 장비에서만) |
-| `make harness-check-log` | 하네스 월간 점검 최근 로그 출력 |
-| `make harness-check-report` | 하네스 월간 점검의 마지막 보고서 출력 |
+| `make harness-check` | 하네스 점검을 지금 즉시 실행 (켠 장비에서만) |
+| `make harness-check-log` | 하네스 점검 최근 로그 출력 |
+| `make harness-check-report` | 하네스 점검의 마지막 보고서 출력 |
 | `make sync` | 심볼릭 링크 생성 (oh-my-zsh, oh-my-tmux 자동 설치 포함) |
 | `make mise` | `mise/config.toml` 의 글로벌 도구 설치 (node, go) |
 | `make npm` | NPM globals 설치 (`npm/globals.txt` 매니페스트 + `@nestjs/cli`) |

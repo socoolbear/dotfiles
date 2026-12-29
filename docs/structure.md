@@ -10,13 +10,13 @@
 | `tmux/` | Tmux 설정 (oh-my-tmux) | `~/.config/tmux/` | ✅ |
 | `ghostty/` | Ghostty 터미널 | `~/.config/ghostty/` | ✅ |
 | `karabiner/` | 키보드 리맵핑 | `~/.config/karabiner/` | ✅ |
-| `swiftbar/` | SwiftBar 메뉴바 플러그인 (잠자기 방지 토글, 자동 갱신이 손을 필요로 할 때만 뜨는 표시) | `~/.swiftbar-plugins/` | ✅ |
+| `swiftbar/` | SwiftBar 메뉴바 플러그인 (잠자기 방지 토글, 자동 갱신이 손을 필요로 할 때만 뜨는 표시, 켠 장비에서만 뜨는 하네스 점검의 상태와 메뉴) | `~/.swiftbar-plugins/` | ✅ |
 | `claude/` | Claude Code 글로벌 설정 | `~/.claude/` | ✅ (부분) |
 | `mise/` | mise 글로벌 도구 매니페스트 (node, go 등) | `~/.config/mise/config.toml` | ✅ |
 | `atuin/` | atuin 셸 기록 검색 설정 (기본값과 다른 것만) | `~/.config/atuin/config.toml` | ✅ |
 | `npm/` | 글로벌 NPM 패키지 매니페스트 (`make npm` 이 사용) | — | ❌ (repo 내부 참조) |
 | `git/` | Git 설정 (alias / delta / include) | `~/.gitconfig`, `~/.gitignore_global` | ✅ |
-| `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 하네스 월간 점검 · 1시간마다 키체인 비밀값 사본 정리와 만료 임박 알림) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
+| `launchd/` | launchd 예약 작업의 틀 (Homebrew 예약 갱신 · 주 1회 장비 점검 · 자동 갱신 · 하네스 점검 · 1시간마다 키체인 비밀값 사본 정리와 만료 임박 알림) | `~/Library/LaunchAgents/` 에 생성 *(심링크 아님 — `make sync` 가 `@HOME@` 을 채워 만든다, `docs/architecture.md` 「launchd 예약 작업 등록」)* | ✅ (생성) |
 | `scripts/` | Makefile / launchd / MCP 설정이 호출하는 유틸 스크립트, 손으로 돌리는 도구 (`harness-rebuild` 부트스트랩 · `cc-safety-net-policy.sh` · `harness-post-checks.sh` · `workspace-refresh.sh` · `claude-usage-scan.py` — Claude 사용량 집계 참고 도구, 주기·정책 검사 아님), 스크립트 시험 (`tests/` — `make test` 와 CI `check.yml` 이 돌린다, 가짜 명령으로만 돈다) | `~/.local/bin/` (일부) | ✅ (부분) |
 | `mcp/` | MCP 서버 설정 파일 (dbhub 읽기 전용 설정) | `~/.config/dbhub/` | ✅ |
 | `macos/` | macOS 시스템 기본값 스크립트 (`defaults.sh`, `make macos` 가 실행) | — | ❌ (스크립트 직접 실행) |
@@ -43,7 +43,7 @@
 | `scripts/brew-scheduled-update.sh` | `~/.local/bin/brew-scheduled-update` |
 | `scripts/machine-check-scheduled.sh` | `~/.local/bin/dotfiles-machine-check` *(주 1회 장비 점검 — launchd 가 부른다. `machine.sh` · `doctor.sh --device-only` · 설치된 `harness-rebuild analyze` 진단을 돌려 `~/.local/state/dotfiles-machine-check/` 에 보고서를 남긴다)* |
 | `scripts/dotfiles-auto-update.sh` | `~/.local/bin/dotfiles-auto-update` *(매일 자동 갱신 — launchd 와 메뉴 막대의 "지금 업데이트" 가 부른다)* |
-| `scripts/harness-monthly-check.sh` | `~/.local/bin/harness-monthly-check` *(하네스 월간 점검 — launchd 가 평일마다 부르고 켠 장비에서만 한 달에 한 번 돈다. 옆의 `harness-monthly-check.py` 를 보조로 쓰고 `~/.local/state/harness-monthly-check/` 에 보고서를 남긴다)* |
+| `scripts/harness-check.sh` | `~/.local/bin/harness-check` *(하네스 점검 — launchd 가 평일마다 부르고 켠 장비에서만 정한 주기마다 돈다. 옆의 `harness-check.py` 를 보조로 쓰고 `~/.local/state/harness-check/` 에 보고서를 남긴다)* |
 | `scripts/sleepguard-toggle.sh` | `~/.local/bin/sleepguard` |
 | `scripts/fable-pause.sh` | `~/.local/bin/fable` (Fable 쉼 스위치 — `fable off [기간]` · `on` · `status`) |
 | `scripts/boost.sh` | `~/.local/bin/boost` (boost 스위치 — `boost on [기한]` · `off` · `status`) |

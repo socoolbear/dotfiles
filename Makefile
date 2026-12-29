@@ -33,9 +33,9 @@ help:
 	@echo "    machine-check-log   장비 점검 최근 로그 출력"
 	@echo "    auto-update         dotfiles · 플러그인 자동 갱신을 지금 즉시 실행"
 	@echo "    auto-update-log     자동 갱신 상태와 최근 로그 출력"
-	@echo "    harness-check          하네스 월간 점검을 지금 즉시 실행 (켠 장비에서만)"
-	@echo "    harness-check-log      하네스 월간 점검 최근 로그 출력"
-	@echo "    harness-check-report   하네스 월간 점검의 마지막 보고서 출력"
+	@echo "    harness-check          하네스 점검을 지금 즉시 실행 (켠 장비에서만)"
+	@echo "    harness-check-log      하네스 점검 최근 로그 출력"
+	@echo "    harness-check-report   하네스 점검의 마지막 보고서 출력"
 	@echo "    mise          mise/config.toml 의 글로벌 도구 설치 (node, go)"
 	@echo "    npm           NPM globals (npm/globals.txt + @nestjs/cli)"
 	@echo "    macos         macOS 시스템 기본값 (macos/defaults.sh)"
@@ -101,17 +101,17 @@ auto-update-log:
 	@tail -n 40 $(HOME)/Library/Logs/dotfiles-auto-update.log 2>/dev/null || echo "아직 로그가 없습니다."
 
 #--------------------------------------------------------------------------
-# 하네스 월간 점검 예약 (launchd 가 평일마다 부르고, 켠 장비에서만 한 달에 한 번 돈다)
+# 하네스 점검 예약 (launchd 가 평일마다 부르고, 켠 장비에서만 정한 주기마다 돈다)
 #--------------------------------------------------------------------------
 
 harness-check:
-	@bash $(DOTFILES)/scripts/harness-monthly-check.sh --force
+	@bash $(DOTFILES)/scripts/harness-check.sh --force
 
 harness-check-log:
-	@tail -n 40 $(HOME)/Library/Logs/harness-monthly-check.log 2>/dev/null || echo "아직 로그가 없습니다."
+	@tail -n 40 $(HOME)/Library/Logs/harness-check.log 2>/dev/null || echo "아직 로그가 없습니다."
 
 harness-check-report:
-	@cat $(HOME)/.local/state/harness-monthly-check/report.md 2>/dev/null || echo "아직 보고서가 없습니다."
+	@bash $(DOTFILES)/scripts/harness-check.sh --report
 
 #--------------------------------------------------------------------------
 # 심볼릭 링크 매니페스트 (sync / clean 공유)
@@ -135,7 +135,7 @@ LINKS_SINGLE := \
     scripts/brew-scheduled-update.sh:.local/bin/brew-scheduled-update \
     scripts/machine-check-scheduled.sh:.local/bin/dotfiles-machine-check \
     scripts/dotfiles-auto-update.sh:.local/bin/dotfiles-auto-update \
-    scripts/harness-monthly-check.sh:.local/bin/harness-monthly-check \
+    scripts/harness-check.sh:.local/bin/harness-check \
     scripts/sleepguard-toggle.sh:.local/bin/sleepguard \
     scripts/fable-pause.sh:.local/bin/fable \
     scripts/boost.sh:.local/bin/boost \
@@ -218,7 +218,7 @@ sync: ohmyzsh ohmytmux
 	@[ ! -L $(HOME)/.claude/AGENTS.md ] || rm $(HOME)/.claude/AGENTS.md
 
 	@# 옛 하네스 잔재 정리 — 목록에서 뺀 링크는 위 루프가 지우지 않는다. dotfiles · 옛 규칙 폴더를 가리키는 링크일 때만 지운다
-	@for link in .claude/CLAUDE.md .claude/docs .codex/AGENTS.md; do \
+	@for link in .claude/CLAUDE.md .claude/docs .codex/AGENTS.md .local/bin/harness-monthly-check; do \
 		target="$(HOME)/$$link"; \
 		[ -L "$$target" ] || continue; \
 		case "$$(readlink "$$target")" in \

@@ -30,6 +30,7 @@ MAX_FAILURES = 3
 MAX_FINDINGS = 30
 MAX_TEXT = 1500
 MAX_COMMITS = 40
+MAX_KNOWN_TARGETS = 100
 USAGE_MAX_DAYS = 10
 RECENT_DAYS = 35
 SHALLOW_MARGIN_DAYS = 30
@@ -345,8 +346,25 @@ def collect_commits(repo, plugins):
     return f"플러그인마다 최근 커밋 {MAX_COMMITS}개까지 (해시 · 날짜 · 제목 · 바뀐 파일)\n\n" + "\n".join(sections)
 
 
-def repo_prompt(rows, materials):
+def known_targets(home):
+    """이미 알린 지적의 「판정 · 플러그인 · 경로」 — 모델이 같은 후보에 다른 경로를 적어 새 지적이 되는 것을 줄인다."""
+    seen = read_json(os.path.join(home, ".local/state/harness-monthly-check/seen.json"))
+    targets = []
+
+    for key in seen if isinstance(seen, dict) else []:
+        verdict, plugin, target = key.rsplit("|", 2)
+        path = target.split(" ")[0]
+        line = f"- {verdict} · {plugin} · {path}"
+
+        if path and path != "CHANGELOG" and line not in targets:
+            targets.append(line)
+
+    return targets[-MAX_KNOWN_TARGETS:]
+
+
+def repo_prompt(rows, materials, known):
     numbered = "\n".join(f"{row['row']}. {row['check'][:60]}… → {row['verdict']}" for row in rows)
+    known_part = "\n지난 점검에서 이미 알린 대상이다. 스스로 찾은 후보가 이 가운데 하나와 같은 내용이면 path 를 똑같이 적는다. 여기 있다는 이유로 후보에 넣거나 빼지 않는다.\n" + "\n".join(known) + "\n" if known else ""
     return f"""이 폴더의 repo/ 는 Claude Code 플러그인 저장소를 새로 받은 것이고, materials/ 는 스크립트가 모은 재료다. 저장소 전체를 점검해 개선 후보를 찾아라.
 
 기준: repo/{CHECKS_PATH} 의 「{CHECKS_HEADING}」 을 원본으로 따른다. 결정 기록 (repo/docs/evolution/) 을 먼저 읽고 표의 모든 줄을 플러그인마다 본다. 아래 번호는 결과에 적을 줄 번호이고 내용은 원본을 읽는다.
@@ -359,7 +377,7 @@ def repo_prompt(rows, materials):
 - row 는 위의 줄 번호, plugin 은 플러그인 이름, path 는 고칠 파일이나 폴더의 repo/ 아래 경로 (줄 번호 없이, 짚을 곳이 없으면 뺀다. 있어야 할 파일이 없다는 후보면 그 파일이 들어갈 폴더).
 - path 가 docs/evolution/ 아래 결정 기록이면 line 에 그 결정이나 보류가 적힌 줄의 번호를 꼭 적는다 (보류마다 따로 한 건). 다른 경로면 line 을 뺀다.
 - evidence 는 무엇을 보고 그렇게 판단했는지, recommendation 은 무엇을 어떻게 하면 되는지를 한국어로 짧게 쓴다.
-"""
+{known_part}"""
 
 
 def repo_schema(rows, plugins):
@@ -418,7 +436,7 @@ def prepare_repo(work, home, now):
         "plugins": plugins,
         "unavailable": unavailable,
     })
-    write_text(os.path.join(work, "out/repo.prompt.txt"), repo_prompt(rows, [f"materials/{name}" for name in sorted(os.listdir(materials))]))
+    write_text(os.path.join(work, "out/repo.prompt.txt"), repo_prompt(rows, [f"materials/{name}" for name in sorted(os.listdir(materials))], known_targets(home)))
     write_json(os.path.join(work, "out/repo.schema.json"), repo_schema(rows, plugins))
 
 
@@ -701,13 +719,18 @@ def filter_repo_findings(items, context, objects, repo):
         plugin = plugins[item["plugin"]]
         verdict = rows[item["row"]]["verdict"]
 
+        named = path
+
         if path:
             path = existing_path(path, plugin["folder"], objects)
 
             if path is None:
                 continue
 
-        target, baseline = finding_identity(repo, objects, plugin, path, item.get("line"))
+        if path == named:
+            target, baseline = finding_identity(repo, objects, plugin, path, item.get("line"))
+        else:
+            target, baseline = one_line(named).replace("|", "").replace(" ", "_"), "missing"   # 없는 파일끼리는 짚은 이름으로 가른다
         kept.append({
             "source": "repo",
             "verdict": verdict,

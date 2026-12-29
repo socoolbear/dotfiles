@@ -573,6 +573,14 @@ assertTrue "상한: 이미 알린 지적이 많아도 새 지적은 남음" said
 writeFinding "plugins/alpha/tests/run.sh"
 runCheck "${TUESDAY}" --force
 assertTrue "없는 파일: 있는 상위 폴더로 남김" jsonCheck "${STATE}/report.json" '(.findings | length) == 1 and .findings[0].path == "plugins/alpha"'
+assertTrue "없는 파일: 처음은 새 지적" said "새 지적 1건"
+runCheck "${TUESDAY}" --force
+assertTrue "없는 파일: 같은 이름은 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
+assertTrue "프롬프트: 이미 알린 대상을 보임" fileContains "${FAKE_DIR}/repo-prompt" "- 모순 해결 · alpha · plugins/alpha/tests/run.sh"
+assertTrue "프롬프트: CHANGELOG 지적은 보이지 않음" fileNotContains "${FAKE_DIR}/repo-prompt" "· CHANGELOG"
+writeFinding "plugins/alpha/README.md"
+runCheck "${TUESDAY}" --force
+assertTrue "없는 파일: 다른 이름은 새 지적" said "새 지적 1건"
 
 #--------------------------------------------------------------------------
 # 6. 사용 집계가 없거나 오래됨

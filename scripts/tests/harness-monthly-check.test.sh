@@ -525,6 +525,22 @@ writeRecordFinding() {
 
 resetWorld
 enableCheck
+printf '%s\n' "# 알파" "끊긴 참조" > "${MARKET}/${SKILL_PATH}"
+fixtureCommit "${MARKET}" 2026-11-20 "참조"
+jq -n --arg path "${SKILL_PATH}" '{findings:[{row:3, plugin:"alpha", path:$path, line:2, evidence:"x", recommendation:"x"}], unchecked:[]}' > "${FAKE_DIR}/repo.json"
+runCheck "${TUESDAY}"
+assertTrue "파일의 줄: 처음 알림" said "새 지적 1건"
+printf '%s\n' "# 알파" "딴 줄" "끊긴 참조" > "${MARKET}/${SKILL_PATH}"
+fixtureCommit "${MARKET}" 2026-11-21 "딴 줄"
+runCheck "${TUESDAY}" --force
+assertTrue "파일의 줄: 다른 줄만 바뀌면 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
+printf '%s\n' "# 알파" "또 끊긴 참조" > "${MARKET}/${SKILL_PATH}"
+fixtureCommit "${MARKET}" 2026-11-22 "짚은 줄"
+runCheck "${TUESDAY}" --force
+assertTrue "파일의 줄: 짚은 줄이 바뀌면 다시 알림" said "새 지적 1건"
+
+resetWorld
+enableCheck
 printf '%s\n' "# 기록" "| 보류 | 가 |" > "${MARKET}/docs/evolution/alpha.md"
 fixtureCommit "${MARKET}" 2026-11-20 "보류 가"
 writeRecordFinding 2

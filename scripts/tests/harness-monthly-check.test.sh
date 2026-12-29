@@ -384,7 +384,7 @@ assertTrue "프롬프트: 외부 자료 항목은 건너뜀" fileContains "${FAK
 
 for name in repo changelog; do
   arguments=" $(paste -sd ' ' - < "${FAKE_DIR}/${name}-args") "
-  dollars=5
+  dollars=10
   [[ "${name}" == repo ]] || dollars=2
   expected=" -p --model opus --restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob --permission-mode dontAsk --allowedTools Read,Grep,Glob --no-session-persistence --max-budget-usd ${dollars} --output-format json --json-schema "
   assertTrue "${name} 읽기: 읽기 도구만 · 비용 상한 \$${dollars}" test "${arguments#"${expected}"}" != "${arguments}"
@@ -484,6 +484,7 @@ assertEq "메일: 고정 명령이 정확히 한 줄" 1 "$(grep -cxF -- "${MAIL_
 assertTrue "메일: 모델 글 없음" fileNotContains "${FAKE_DIR}/mail-prompt" "${MODEL_TEXT}"
 assertTrue "메일: CHANGELOG 글 없음" fileNotContains "${FAKE_DIR}/mail-prompt" "Brand new"
 assertTrue "메일: 홈 경로 없음" fileNotContains "${FAKE_DIR}/mail-prompt" "${HOME_DIR}"
+assertEq "메일: 본문 뒤에 지시문이 없음" "</mail-body>" "$(tail -n 1 "${FAKE_DIR}/mail-prompt")"
 assertTrue "메일: 보낸 뒤 남은 메일 없음" test ! -e "${STATE}/pending-mail"
 
 runCheck "${NEXT_MONTH}"
@@ -499,7 +500,7 @@ runCheck "${NEXT_YEAR}" --force
 assertTrue "대상이 바뀜: 다시 알림" said "새 지적 1건"
 assertEq "대상이 바뀜: 메일" 1 "$(countCalls mail)"
 
-for path in "" "docs/evolution/alpha.md"; do
+for path in "" "plugins/alpha"; do
   resetWorld
   enableCheck
   writeFinding "${path}"
@@ -516,6 +517,33 @@ for path in "" "docs/evolution/alpha.md"; do
   assertTrue "경로 '${path}': 파일이 늘면 다시 알림" said "새 지적 1건"
 done
 
+# 인자: 결정 기록의 줄 번호
+writeRecordFinding() {
+  jq -n --argjson line "${1}" '{findings:[{row:3, plugin:"alpha", path:"docs/evolution/alpha.md", line:$line, evidence:"x", recommendation:"x"}], unchecked:[]}' \
+    > "${FAKE_DIR}/repo.json"
+}
+
+resetWorld
+enableCheck
+printf '%s\n' "# 기록" "| 보류 | 가 |" > "${MARKET}/docs/evolution/alpha.md"
+fixtureCommit "${MARKET}" 2026-11-20 "보류 가"
+writeRecordFinding 2
+runCheck "${TUESDAY}"
+assertTrue "결정 기록: 처음 알림" said "새 지적 1건"
+printf '%s\n' "# 기록" "| 보류 | 나 |" "| 보류 | 가 |" > "${MARKET}/docs/evolution/alpha.md"
+fixtureCommit "${MARKET}" 2026-11-21 "보류 나"
+writeRecordFinding 3
+runCheck "${TUESDAY}" --force
+assertTrue "결정 기록: 줄이 밀려도 같은 보류는 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
+writeRecordFinding 2
+runCheck "${TUESDAY}" --force
+assertTrue "결정 기록: 다른 보류는 새 지적" said "새 지적 1건"
+writeFinding "docs/evolution/alpha.md"
+runCheck "${TUESDAY}" --force
+assertTrue "결정 기록: 줄이 없으면 파일로 봄" said "새 지적 1건"
+runCheck "${TUESDAY}" --force
+assertTrue "결정 기록: 줄이 없는 같은 지적은 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
+
 #--------------------------------------------------------------------------
 # 5. 걸러내기
 #--------------------------------------------------------------------------
@@ -526,17 +554,25 @@ cat > "${FAKE_DIR}/repo.json" <<'EOS'
 {"findings":[
   {"row":3,"plugin":"ghost","evidence":"x","recommendation":"x"},
   {"row":9,"plugin":"alpha","evidence":"x","recommendation":"x"},
-  {"row":3,"plugin":"alpha","path":"plugins/alpha/none.md","evidence":"x","recommendation":"x"},
+  {"row":3,"plugin":"alpha","path":"plugins/beta/none.md","evidence":"x","recommendation":"x"},
+  {"row":3,"plugin":"alpha","path":"plugins/alpha/../../none","evidence":"x","recommendation":"x"},
   {"row":3,"plugin":"alpha","path":"../../../.ssh","evidence":"x","recommendation":"x"},
   {"row":2,"plugin":"beta","path":"repo/plugins/beta/","evidence":"줄\n바꿈","recommendation":"x"}],"unchecked":[]}
 EOS
 echo '{"findings":[{"row":1,"plugin":"alpha","line":999},{"row":1,"plugin":"beta","line":7},{"row":0,"plugin":"alpha","line":7}]}' > "${FAKE_DIR}/changelog.json"
 runCheck "${TUESDAY}"
-assertTrue "걸러내기: 실재하는 것만" jsonCheck "${STATE}/report.json" '(.findings | length) == 1 and .findings[0].plugin == "beta" and .findings[0].path == "plugins/beta" and .rejected == 7'
+assertTrue "걸러내기: 실재하는 것만" jsonCheck "${STATE}/report.json" '(.findings | length) == 1 and .findings[0].plugin == "beta" and .findings[0].path == "plugins/beta" and .rejected == 8'
 assertTrue "걸러내기: 판정 글자에서 따옴표를, 근거에서 줄바꿈을 뺌" jsonCheck "${STATE}/report.json" '.findings[0].verdict == "제거 검토" and .findings[0].evidence == "줄 바꿈"'
 jq -n '{findings:[range(35) | {row:3, plugin:"alpha", evidence:"x", recommendation:"x"}], unchecked:[]}' > "${FAKE_DIR}/repo.json"
 runCheck "${TUESDAY}" --force
 assertTrue "상한: 30개를 넘은 것은 건수로" jsonCheck "${STATE}/report.json" '(.findings | length) == 30 and .truncated == 5'
+jq --arg path "${SKILL_PATH}" '.findings += [{row:3, plugin:"alpha", path:$path, evidence:"x", recommendation:"x"}]' "${FAKE_DIR}/repo.json" > "${FAKE_DIR}/repo.next"
+mv "${FAKE_DIR}/repo.next" "${FAKE_DIR}/repo.json"
+runCheck "${TUESDAY}" --force
+assertTrue "상한: 이미 알린 지적이 많아도 새 지적은 남음" said "새 지적 1건 · 이미 알린 지적 29건"
+writeFinding "plugins/alpha/tests/run.sh"
+runCheck "${TUESDAY}" --force
+assertTrue "없는 파일: 있는 상위 폴더로 남김" jsonCheck "${STATE}/report.json" '(.findings | length) == 1 and .findings[0].path == "plugins/alpha"'
 
 #--------------------------------------------------------------------------
 # 6. 사용 집계가 없거나 오래됨
@@ -686,7 +722,7 @@ assertEq "꺼진 장비: 아무 말 없음" "" "$(cat "${OUT}/machine")"
 touch "${ENABLED}"
 date +%s > "${STATE}/enabled-at"
 runMachine
-assertEq "gave-up: WARN" 1 "$(grep -c '^\[WARN\].*세 번 실패해 멈춤: 2026-12-29 이유' "${OUT}/machine")"
+assertEq "gave-up: WARN" 1 "$(grep -c '^\[WARN\].*멈춰 있음: 2026-12-29 이유' "${OUT}/machine")"
 rm "${STATE}/gave-up"
 runMachine
 assertEq "정상: WARN 없음" "" "$(cat "${OUT}/machine")"

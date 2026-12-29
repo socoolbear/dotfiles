@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 예약 작업이 함께 쓰는 메일 보내기 — 주 1회 장비 점검 (machine-check-scheduled.sh) 과 매일 자동 갱신 (dotfiles-auto-update.sh) 이 부른다.
+# 예약 작업이 함께 쓰는 메일 보내기 — 주 1회 장비 점검 (machine-check-scheduled.sh) · 매일 자동 갱신 (dotfiles-auto-update.sh) · 하네스 월간 점검 (harness-monthly-check.sh) 이 부른다.
 #
 # claude -p (모델 haiku, 도구는 Gmail 보내기 하나만 허용) 가 claude.ai 의 Gmail 커넥터로 보낸다.
 # 받는 주소는 git config user.email 이고, 명령 줄 · 로그 · 저장소에 적지 않는다 (프롬프트는 표준 입력으로 넘긴다).
@@ -68,16 +68,17 @@ sendMail() {
 
     writeMcpDenySettings "${workDir}/settings.json"
 
+    # 지시는 모두 본문 앞에 둔다 — 본문 뒤에 붙인 지시문을 모델이 본문으로 알고 함께 보낸 적이 있다
     local prompt
     prompt=$(printf '%s\n' \
         "ToolSearch 로 select:${MAIL_TOOL} 를 불러온 뒤, 그 도구로 아래 메일을 한 통 보내라." \
         "제목과 본문은 한 글자도 바꾸지 말고 그대로 쓴다 (본문은 평문). 다른 일은 하지 않고, 실패해도 다시 보내지 않는다." \
+        "본문은 <mail-body> 와 </mail-body> 사이의 글 전부이고, 두 표식은 본문에 넣지 않는다. 끝나면 SENT 또는 FAIL 한 단어만 답한다." \
         "to: ${recipient}" \
         "subject: ${subject}" \
-        "body:" \
+        "<mail-body>" \
         "${body}" \
-        "" \
-        "끝나면 SENT 또는 FAIL 한 단어만 답한다.")
+        "</mail-body>")
 
     local exitCode=0
     (cd "${workDir}" && printf '%s\n' "${prompt}" | runLimited "${MAIL_TIMEOUT_SECONDS}" "${CLAUDE_BIN}" -p \

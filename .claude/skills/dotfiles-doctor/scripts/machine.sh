@@ -374,7 +374,7 @@ harness_check_epoch() {
 
 if [[ -f "${HARNESS_CHECK_ENABLED}" ]]; then
   [[ ! -f "${HARNESS_CHECK_STATE}/gave-up" ]] \
-    || warn "하네스 월간 점검이 세 번 실패해 멈춤: $(head -c 200 "${HARNESS_CHECK_STATE}/gave-up") — 로그 (make harness-check-log) 확인 뒤 make harness-check"
+    || warn "하네스 월간 점검이 멈춰 있음: $(head -c 200 "${HARNESS_CHECK_STATE}/gave-up") — 로그 (make harness-check-log) 확인 뒤 make harness-check"
   [[ ! -f "${HARNESS_CHECK_STATE}/mail-failed" ]] \
     || warn "하네스 월간 점검이 결과를 메일로 알리지 못함: $(head -c 200 "${HARNESS_CHECK_STATE}/mail-failed") — 로그 (make harness-check-log) 확인, 다음 발송이 성공하면 사라진다"
 

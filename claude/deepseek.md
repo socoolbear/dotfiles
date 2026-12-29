@@ -13,7 +13,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 - `~/.claude/settings.json`, `~/.zshrc`, `~/.zshenv`가 모두 `~/.dotfiles` 심볼릭 링크입니다. 이 파일들은 여전히 건드리지 않습니다.
   - 링크된 설정 파일을 제자리에서 직접 수정하면 `~/.dotfiles`에 미커밋 변경이 생겨 매일 11:00 `dotfiles-auto-update`가 멈추고 메뉴 막대(`↓N`)·메일 경고가 발생합니다. 이 문제는 **링크된 설정 파일을 제자리 수정할 때만** 생기므로, 스크립트·문서를 저장소가 소유(새 파일로 추가)하는 것은 무해합니다. 이 구성은 기존 링크를 건드리지 않고 `~/.dotfiles`에 새 파일만 추가합니다.
 - API 키는 파일에 두지 않고 **macOS 키체인 (서비스 이름 `claude-deepseek-api-key`)** 에만 둡니다 (2026-12-14 부터). `deepseek.json` 의 `apiKeyHelper` (`security find-generic-password -s claude-deepseek-api-key -w`) 를 Claude Code 가 실행할 때마다 불러 키를 받으므로, 키가 설정 파일 · 병합 임시 파일 · 프로세스 환경 변수 (restart-sessions 가 `ANTHROPIC_*` 를 다시 열 명령에 옮겨 적는다) 어디에도 남지 않습니다. 설정 json 은 로컬(`~/.config/claude/`)에만 둡니다.
-- 주 1회 장비 점검·자동 갱신의 `scripts/send-mail.sh`가 `claude -p`(claude.ai Gmail 커넥터)를 호출합니다.
+- 주 1회 장비 점검·자동 갱신·하네스 월간 점검의 `scripts/send-mail.sh`가 `claude -p`(claude.ai Gmail 커넥터)를 호출합니다.
   - 전역 `settings.json`을 DeepSeek으로 바꾸면 예약 메일 발송이 깨집니다.
 - `apiKeyHelper` + `ANTHROPIC_API_KEY=""` 오버레이는 저장된 `claude.ai` Max 20x 로그인을 지우지 않고 해당 실행만 DeepSeek 키로 전환하므로 `/logout`이 필요 없습니다.
 
@@ -61,7 +61,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 3. **예외 통과 및 호환성 설정**
    - **Tool Search 비활성화 (`ENABLE_TOOL_SEARCH: "false"`)**: Claude Code 2.1.286+의 Tool Search는 `tool_definition` 블록을 보내는데, DeepSeek Anthropic 호환 API는 `tool_reference`만 인식해 `422 unknown variant tool_definition` 오류가 납니다. `deepseek.json`에서 이를 꺼서 도구를 처음부터 직접 로드하도록 설정했습니다.
    - **하위 명령·버전·도움말** (`auth`, `plugin`, `plugins`, `mcp`, `doctor`, `update`, `upgrade`, `-v`, `-h` 등): DeepSeek 설정을 붙이지 않고 원본 `claude`로 그대로 통과 → 매일 자동 플러그인 갱신·인증 확인 무영향.
-   - **예약 메일 발송** (`scripts/send-mail.sh`의 `mcp__claude_ai_Gmail` 포함 호출): 그대로 원본 `claude` 통과 → 장비 점검·자동 갱신 메일 발송 무영향.
+   - **예약 메일 발송** (`scripts/send-mail.sh`의 `mcp__claude_ai_Gmail` 포함 호출): 그대로 원본 `claude` 통과 → 장비 점검·자동 갱신·하네스 월간 점검 메일 발송 무영향.
    - **API 키 가드**: 키체인에 키가 없거나 (잠김 포함), `deepseek.json` 에 `apiKeyHelper` 가 없거나, 평문 `ANTHROPIC_AUTH_TOKEN` 이 남아 있으면 실행 전 안내 메시지를 출력하고 종료합니다.
 
 4. **하네스 분기** — 스위치(`~/.local/state/claude/use-deepseek`)가 켜져 있으면 workstyle `core.md` 의 모델 이름을 아래로 읽는다: `fable` → `agy -p '<프롬프트>'`(Gemini 4 Neon, DeepSeek 이 fable 을 모른다), 그 밖(`opus` · `sonnet` · `haiku` · 서브에이전트 기본) → 모두 `deepseek-flash`, `fable off/on`(Fable 쉼) → 무효. `boost` 도 적용되지 않는다 (`boost` 상태와 status line 의 `DeepSeek모드` 표시에 드러난다).

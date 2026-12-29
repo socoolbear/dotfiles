@@ -11,7 +11,7 @@ Anthropic Claude Max 20x 토큰이 소진된 동안 **메인 세션(`cc`·`cct`)
 
 ### 기존 설정 파일을 건드리지 않은 이유
 - `~/.claude/settings.json`, `~/.zshrc`, `~/.zshenv`가 모두 `~/.dotfiles` 심볼릭 링크입니다. 이 파일들은 여전히 건드리지 않습니다.
-  - 링크된 설정 파일을 제자리에서 직접 수정하면 `~/.dotfiles`에 미커밋 변경이 생겨 매일 11:00 `dotfiles-auto-update`가 멈추고 메뉴 막대(`↓N`)·메일 경고가 발생합니다. 이 문제는 **링크된 설정 파일을 제자리 수정할 때만** 생기므로, 스크립트·문서를 저장소가 소유(새 파일로 추가)하는 것은 무해합니다. 이 구성은 기존 링크를 건드리지 않고 `~/.dotfiles`에 새 파일만 추가합니다.
+  - 링크된 설정 파일을 제자리에서 직접 수정하면 `~/.dotfiles`에 미커밋 변경이 생겨 매일 11:00 `dotfiles-auto-update`가 멈추고 메뉴 막대(주황색 숫자)·메일 경고가 발생합니다. 이 문제는 **링크된 설정 파일을 제자리 수정할 때만** 생기므로, 스크립트·문서를 저장소가 소유(새 파일로 추가)하는 것은 무해합니다. 이 구성은 기존 링크를 건드리지 않고 `~/.dotfiles`에 새 파일만 추가합니다.
 - API 키는 파일에 두지 않고 **macOS 키체인 (서비스 이름 `claude-deepseek-api-key`)** 에만 둡니다 (2026-12-14 부터). `deepseek.json` 의 `apiKeyHelper` (`security find-generic-password -s claude-deepseek-api-key -w`) 를 Claude Code 가 실행할 때마다 불러 키를 받으므로, 키가 설정 파일 · 병합 임시 파일 · 프로세스 환경 변수 (restart-sessions 가 `ANTHROPIC_*` 를 다시 열 명령에 옮겨 적는다) 어디에도 남지 않습니다. 설정 json 은 로컬(`~/.config/claude/`)에만 둡니다.
 - 주 1회 장비 점검·자동 갱신·하네스 점검의 `scripts/send-mail.sh`가 `claude -p`(claude.ai Gmail 커넥터)를 호출합니다.
   - 전역 `settings.json`을 DeepSeek으로 바꾸면 예약 메일 발송이 깨집니다.

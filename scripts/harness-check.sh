@@ -35,7 +35,7 @@
 #   last-changelog            CHANGELOG 를 마지막으로 읽은 시각. 첫 읽기부터 실패했으면 그때 보려던 범위의 시작 (다음에 며칠 치를 볼지 여기서 센다)
 #   pending-mail · mail-failed   보내지 못한 메일 · 이유 (다음 평일에 보내기만 다시 하고, 보내면 지운다)
 #   lock/ · work/             잠금 · 작업 폴더 (실행마다 비운다)
-# 메뉴 막대 (swiftbar/harness-check.5m.sh) 는 이 파일들만 읽는다. 켜짐 파일 ~/.config/dotfiles/harness-check 의 내용이 주기 (일수) 다.
+# 메뉴 막대 (swiftbar/dotfiles.5m.sh) 의 하네스 점검 부분은 이 파일들만 읽는다. 켜짐 파일 ~/.config/dotfiles/harness-check 의 내용이 주기 (일수) 다.
 #
 # 시험용 환경 변수 (앞에 HARNESS_CHECK_ 를 붙인다): NOW (epoch 초) · REPO_URL · CHANGELOG_URL · CLAUDE · PGREP · OPEN · READ_SECONDS
 
@@ -62,7 +62,7 @@ readonly DEFAULT_PERIOD=30
 readonly MIN_PERIOD=7
 readonly MAX_PERIOD=90
 readonly NO_PYTHON="python3 명령 없음"
-readonly SWIFTBAR_PLUGIN="harness-check"
+readonly SWIFTBAR_PLUGIN="dotfiles"
 
 readonly REPO_URL="${HARNESS_CHECK_REPO_URL:-https://github.com/socoolbear/cc-marketplace}"
 readonly CHANGELOG_URL="${HARNESS_CHECK_CHANGELOG_URL:-https://github.com/anthropics/claude-code}"

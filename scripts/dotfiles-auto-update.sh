@@ -3,8 +3,8 @@
 # dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 갱신하는 예약 작업
 # (launchd: com.socoolbear.dotfiles-auto-update).
 #
-# 안전할 때만 조용히 받고, 못 받았으면 상태 파일에 "직접 확인 필요" (manual) 로 적는다. 메뉴 막대 (swiftbar/dotfiles-update.5m.sh) 는
-# 그 파일의 짧은 메뉴 줄만 띄우고, 상세 (플러그인 이름 · 이유 · 할 일) 는 로그와 메일로 보낸다. 평소에는 아무것도 띄우지 않는다.
+# 안전할 때만 조용히 받고, 못 받았으면 상태 파일에 "직접 확인 필요" (manual) 로 적는다. 메뉴 막대 (swiftbar/dotfiles.5m.sh) 는
+# 그 파일의 짧은 메뉴 줄을 늘 보이고 문제만 주황색으로 알린다. 상세 (플러그인 이름 · 이유 · 할 일) 는 하위 메뉴 · 로그 · 메일에 둔다.
 #
 # 메일 — 확인할 것 (직접 확인 필요 · 실패 · 하루 넘게 받아오지 못함) 이 새로 생겼을 때만 한 통 (scripts/send-mail.sh, 장비 점검과 같은 것).
 # 같은 상태가 이어지는 동안은 다시 보내지 않고 (보낸 것은 notified 에 적어 둔다), 상세가 바뀌면 새로 생긴 것으로 본다.
@@ -21,7 +21,7 @@
 # 인증 없는 API 를 받을 커밋이 있을 때만 대상마다 1회 부른다 (GET /repos/{owner}/{repo}/actions/runs?head_sha=…).
 # 예약 실행 (schedule) 은 빼고 workflow 마다 최신 실행을 본다 — 전부 success · skipped · neutral 이면 받고,
 # 하나라도 실패면 직접 확인 필요, 도는 중 · 아직 실행 없음 · 확인 못함 (네트워크 · API 한도 · 응답 꼴) 은 받지 않고
-# "받아오지 못함" 으로 적는다 (메뉴 막대는 하루 넘게 이어질 때만 띄운다). 그 커밋에 workflow 파일이 없으면 확인 없이 받는다.
+# "받아오지 못함" 으로 적는다 (메뉴 막대는 하루 넘게 이어질 때만 문제로 띄운다). 그 커밋에 workflow 파일이 없으면 확인 없이 받는다.
 # 끄기: DOTFILES_AUTO_UPDATE_CI_GATE=0
 #
 # dotfiles 를 받으면 make sync 를 돌린다. Brewfile 이 바뀌었으면 설치하지 않고 "make update 필요" 로만 적는다.
@@ -45,6 +45,8 @@ set -euo pipefail
 
 readonly STATE_DIR="${HOME}/.local/state/dotfiles-update"
 readonly STATUS="${STATE_DIR}/status"
+# 갱신한 마켓플레이스마다 "<이름>\t<latest · failed>" 한 줄. 메뉴 막대만 읽는다 (메일 · 장비 점검의 기준은 STATUS 의 plugins 줄)
+readonly MARKETPLACES="${STATE_DIR}/marketplaces"
 readonly LOCK="${STATE_DIR}/lock"
 readonly SYNC_PENDING="${STATE_DIR}/sync-pending"
 readonly NOTIFIED="${STATE_DIR}/notified"
@@ -56,7 +58,7 @@ readonly LOG="${HOME}/Library/Logs/dotfiles-auto-update.log"
 readonly MAX_LOG_BYTES=$((1024 * 1024))
 readonly FETCH_TIMEOUT_SECONDS=60
 readonly CLAUDE_TIMEOUT_SECONDS=180
-readonly SWIFTBAR_PLUGIN="dotfiles-update"
+readonly SWIFTBAR_PLUGIN="dotfiles"
 # 실패 경로 시험용으로 바꿀 수 있다 (없는 명령 이름을 넣어 "명령 없음" 을 시험)
 readonly CLAUDE_BIN="${DOTFILES_AUTO_UPDATE_CLAUDE:-claude}"
 readonly REQUIRED_COMMANDS="${DOTFILES_AUTO_UPDATE_REQUIRE:-git make}"
@@ -98,7 +100,7 @@ runLimited() {
 #   메뉴 줄: "<대상의 한국어 이름>: <짧은 상태>" — 메뉴 막대 · 메일 목록에 쓰는 한 줄. 이름 나열 · 할 일은 상세에만 둔다.
 #   상세: 메일 · 로그 · --status 에 쓰는 한 줄. 스크립트가 고른 문구만 넣는다 (명령의 오류 문장 · 경로는 로그에만)
 #   상태: latest (최신) · updated (받음) · manual (직접 확인 필요) · failed (실패) · skipped (없어서 건너뜀)
-#         · unreachable (원격에 닿지 못함 — 깨어난 직후 · 오프라인일 수 있어 메뉴 막대는 하루 넘게 이어질 때만 띄운다)
+#         · unreachable (원격에 닿지 못함 — 깨어난 직후 · 오프라인일 수 있어 메뉴 막대는 하루 넘게 이어질 때만 문제로 띄운다)
 #   last_run 줄: last_run <시각> <epoch>
 #--------------------------------------------------------------------------
 
@@ -579,37 +581,61 @@ joinBy() {
     echo "${joined}"
 }
 
+# 인자: setStatus 의 상태 · 짧은 상태 · [상세]. 갱신을 시작하지 못했으므로 지난 마켓플레이스 결과도 치운다
+setPluginsNotUpdated() {
+    rm -f "${MARKETPLACES}"
+    setStatus plugins "$@"
+}
+
+# 인자: 마켓플레이스 이름 목록 (줄마다), 그 가운데 실패한 이름 목록 (줄마다, 겹쳐도 된다)
+writeMarketplaces() {
+    local tmp="${MARKETPLACES}.tmp.$$"
+    local market state
+
+    while IFS= read -r market; do
+        [[ -n "${market}" ]] || continue
+
+        state=latest
+        ! grep -qxF -- "${market}" <<<"$2" || state=failed
+        printf '%s\t%s\n' "${market}" "${state}"
+    done <<<"$1" >"${tmp}"
+
+    mv -f "${tmp}" "${MARKETPLACES}"
+}
+
 updatePlugins() {
     if ! command -v "${CLAUDE_BIN}" >/dev/null 2>&1; then
-        setStatus plugins skipped "claude 명령 없음"
+        setPluginsNotUpdated skipped "claude 명령 없음"
         return 0
     fi
 
     if ! command -v jq >/dev/null 2>&1; then
-        setStatus plugins failed "jq 명령 없음"
+        setPluginsNotUpdated failed "jq 명령 없음"
         return 0
     fi
 
     if [[ ! -f "${HOME}/.claude/plugins/known_marketplaces.json" || ! -f "${HOME}/.claude/settings.json" ]]; then
-        setStatus plugins skipped "설정 파일 없음" "마켓플레이스 목록 · settings.json 없음"
+        setPluginsNotUpdated skipped "설정 파일 없음" "마켓플레이스 목록 · settings.json 없음"
         return 0
     fi
 
     local backup
     if ! backup=$(mktemp "${STATE_DIR}/settings.XXXXXX"); then
-        setStatus plugins failed "임시 파일을 만들지 못함" "임시 파일을 만들지 못함 (mktemp)"
+        setPluginsNotUpdated failed "임시 파일을 만들지 못함" "임시 파일을 만들지 못함 (mktemp)"
         return 0
     fi
 
     cp "${HOME}/.claude/settings.json" "${backup}"
 
-    local markets market
+    local markets market failedMarkets=""
     markets=$(listAutoUpdateMarketplaces)
 
     while IFS= read -r market; do
         [[ -n "${market}" ]] || continue
-        runLimited "${CLAUDE_TIMEOUT_SECONDS}" "${CLAUDE_BIN}" plugin marketplace update "${market}" </dev/null >>"${LOG}" 2>&1 \
-            || log "plugins: 마켓플레이스 갱신 실패 — ${market}"
+        runLimited "${CLAUDE_TIMEOUT_SECONDS}" "${CLAUDE_BIN}" plugin marketplace update "${market}" </dev/null >>"${LOG}" 2>&1 && continue
+
+        failedMarkets+="${market}"$'\n'
+        log "plugins: 마켓플레이스 갱신 실패 — ${market}"
     done <<<"${markets}"
 
     local updated=() failed=() notInstalled=() plugin result exitCode outcome reason
@@ -628,6 +654,7 @@ updatePlugins() {
                 notInstalled+=("${plugin%@*}")
             else
                 failed+=("${plugin%@*} (${reason})")
+                failedMarkets+="${plugin##*@}"$'\n'
             fi
 
             continue
@@ -643,6 +670,7 @@ updatePlugins() {
 
     restoreSettingsIfSame "${backup}"
     rm -f "${backup}"
+    writeMarketplaces "${markets}" "${failedMarkets}"
 
     local summaries=() details=()
 

@@ -918,7 +918,7 @@ assertTrue "SwiftBar 가 없음: 다시 그리지 않음" test ! -e "${FAKE_DIR}
 
 touch "${FAKE_DIR}/swiftbar-running"
 enableCheck
-assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=harness-check unlocked" "$(cat "${FAKE_DIR}/open-args")"
+assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(cat "${FAKE_DIR}/open-args")"
 rm "${FAKE_DIR}/open-args"
 writeFinding "${SKILL_PATH}"
 runCheck "${TUESDAY}"
@@ -934,7 +934,7 @@ runCheck "${WEDNESDAY}" --open || rc=$?
 assertEq "열기 실패: exit 1, 안 본 것 그대로" "1 1" "${rc} $(grep -c . "${STATE}/unread")"
 rm "${FAKE_DIR}/open-fails" "${FAKE_DIR}/open-args"
 runCheck "${WEDNESDAY}" --open
-assertEq "열기: 텍스트로 연 뒤 다시 그림" "-t ${STATE}/report.md unlocked|-g swiftbar://refreshplugin?name=harness-check unlocked" "$(paste -sd '|' "${FAKE_DIR}/open-args")"
+assertEq "열기: 텍스트로 연 뒤 다시 그림" "-t ${STATE}/report.md unlocked|-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(paste -sd '|' "${FAKE_DIR}/open-args")"
 assertTrue "열기: 안 본 표시를 지움" test ! -e "${STATE}/unread"
 runCheck "${WEDNESDAY}" --force
 assertTrue "본 지적: 다시 점검해도 안 본 것이 되지 않음" test ! -e "${STATE}/unread"
@@ -1035,13 +1035,13 @@ runMachine
 assertEq "둘 다 있음: 조용히" "" "$(cat "${OUT}/machine")"
 
 #--------------------------------------------------------------------------
-# 11. 메뉴 막대 플러그인 — macOS 의 date 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
+# 11. 메뉴 막대의 하네스 점검 부분 (업데이트와 합친 모양은 dotfiles-menu.test.sh) — macOS 의 date 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
 #--------------------------------------------------------------------------
-echo "11. 메뉴 막대 플러그인"
+echo "11. 메뉴 막대의 하네스 점검 부분"
 
 # 인자: 지금 (epoch)
 runPlugin() {
-  env -i HOME="${HOME_DIR}" TZ=UTC HARNESS_CHECK_NOW="${1}" /bin/bash "${REPO}/swiftbar/harness-check.5m.sh" > "${OUT}/menu" 2>"${OUT}/menu-stderr"
+  env -i HOME="${HOME_DIR}" TZ=UTC DOTFILES_MENU_NOW="${1}" /bin/bash "${REPO}/swiftbar/dotfiles.5m.sh" > "${OUT}/menu" 2>"${OUT}/menu-stderr"
 }
 
 menuTitle() {
@@ -1089,7 +1089,7 @@ testPlugin() {
   touch "${STATE}/report.md"
   runPlugin "${TUESDAY}"
   assertEq "평소: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "평소: 새 지적 없음" menuHas "새 지적 없음"
+  assertTrue "평소: 새 지적 없음" menuHas "새 지적 없음 | color=#1d1d1f,#f5f5f7"
   assertTrue "평소: 마지막과 다음" menuHas "마지막 점검: 12월 29일 13:45 · 다음: 1월 28일쯤 | color=gray"
   assertTrue "평소: 보고서 열기" menuHas "보고서 열기 | ${item} param1=--open terminal=false refresh=true"
   assertTrue "평소: 지금 점검하기" menuHas "지금 점검하기 (약 3분, \$3~6) | ${item} param1=--force terminal=false refresh=true"

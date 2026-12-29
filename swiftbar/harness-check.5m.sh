@@ -152,17 +152,23 @@ if isEpoch "${failedAt}" && (( NOW - failedAt < 86400 || DUE <= TODAY )); then
     when=$(date -r "${failedAt}" '+%-m월 %-d일 %H:%M')
     [[ "$(date -r "${failedAt}" +%Y%m%d)" != "${TODAY}" ]] || when="오늘 $(date -r "${failedAt}" +%H:%M)"
 
-    case "${reason}" in
-        "네트워크에 닿지 않음" | "python3 명령 없음" | "다른 예약 작업이 도는 중이라 시작하지 못함") ;;   # 횟수에 넣지 않는다
-        *)
-            (( FAILURES == 0 )) || when="${when}, ${FAILURES}번째 실패"
-            [[ -z "${RESUME}" ]] || when="${when} · 쉬는 중 ($(formatDay "${RESUME}")부터 다시)"
-            ;;
-    esac
+    # 네트워크와 python3 없음은 횟수에 넣지 않는 실패다
+    if [[ "${reason}" != "네트워크에 닿지 않음" && "${reason}" != "python3 명령 없음" ]]; then
+        (( FAILURES == 0 )) || when="${when}, ${FAILURES}번째 실패"
+        [[ -z "${RESUME}" ]] || when="${when} · 쉬는 중 ($(formatDay "${RESUME}")부터 다시)"
+    fi
 
     PROBLEMS+=("$(fitLine "${reason:-알 수 없는 오류}") | color=orange")
     [[ -z "${advice}" ]] || PROBLEMS+=("$(fitLine "${advice}") | color=gray")
     PROBLEMS+=("${when} | color=gray")
+fi
+
+# 방금 「지금 점검하기」 를 눌렀는데 시작하지 못한 이유. 한 시간이 지나면 다시 누르면 되므로 치운다
+skippedAt=$(readEpoch skipped-busy)
+
+if [[ -n "${skippedAt}" ]] && (( NOW - skippedAt < 3600 )); then
+    PROBLEMS+=("다른 예약 작업이 도는 중이라 시작하지 못함 | color=orange")
+    PROBLEMS+=("잠시 뒤 「지금 점검하기」 를 다시 누릅니다. | color=gray")
 fi
 
 if [[ -f "${STATE_DIR}/mail-failed" ]]; then

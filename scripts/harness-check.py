@@ -12,7 +12,7 @@
   prepare-changelog <작업 폴더> <지금>              CHANGELOG 읽기의 재료 · 프롬프트. ready 또는 none (볼 줄이 없음)
   check-result <작업 폴더> <읽기 이름> <종료 코드>  ok 또는 실패 이름
   finish <작업 폴더> <상태 폴더> <지금> <주기> <CHANGELOG 읽기 결과> <걸린 초>   보고서 · 이미 알린 지적 · 안 본 지적 · 보낼 메일 · 완료 표시. 요약 한 줄 출력
-  record-failure <상태 폴더> <지금> <주기> <실패 이름>   실패를 세고 (network · busy 는 세지 않음) 이유를 남긴다. 세 번째면 메일 글과 gave-up. 이유 문구 출력
+  record-failure <상태 폴더> <지금> <주기> <실패 이름>   실패를 세고 (network 는 세지 않음) 이유를 남긴다. 세 번째면 메일 글과 gave-up. 이유 문구 출력
 """
 import datetime
 import hashlib
@@ -57,7 +57,6 @@ FAILURES = {
     "table": ("점검 항목 표를 읽지 못함 (checks.md 의 절이나 열이 바뀜)", "scripts/harness-check.py 의 표 읽기를 새 모양에 맞춥니다."),
     "command": ("claude 명령 없음", "Claude Code 설치와 PATH 를 확인합니다."),
     "network": ("네트워크에 닿지 않음", "다음 평일에 다시 합니다."),
-    "busy": ("다른 예약 작업이 도는 중이라 시작하지 못함", "잠시 뒤 「지금 점검하기」 를 다시 누릅니다."),
     "unknown": ("알 수 없는 오류", "로그를 확인합니다."),
 }
 
@@ -1119,12 +1118,17 @@ def finish(work, state, now, period, changelog_outcome, seconds):
 
 def record_failure(state, now, period, name):
     reason, advice = FAILURES.get(name, FAILURES["unknown"])
-    write_text(os.path.join(state, "last-failure"), f"{now}\t{reason}\t{advice}\n")
+    last_failure = os.path.join(state, "last-failure")
+    last_counted, count = read_failures(state, now, period)
 
-    if name in ("network", "busy"):
+    if name == "network":
+        # 먼저 센 실패 (로그인 풀림 등) 가 있으면 그 이유를 덮지 않는다 — 사람이 고쳐야 할 것은 그쪽이다
+        if count == 0 or not os.path.exists(last_failure):
+            write_text(last_failure, f"{now}\t{reason}\t{advice}\n")
+
         return f"{reason} (횟수에 넣지 않음)"
 
-    last_counted, count = read_failures(state, now, period)
+    write_text(last_failure, f"{now}\t{reason}\t{advice}\n")
 
     # 쉬는 동안 손으로 돌려 또 실패해도 쉬는 날이 늘지 않게, 시각은 세 번째 실패까지만 바꾼다
     if count < MAX_FAILURES:

@@ -29,6 +29,7 @@
 #   last-success              마지막으로 끝난 시각        enabled-at        켠 시각
 #   failures                  센 실패의 시각과 횟수       gave-up           세 번 실패했거나 python3 가 없음 (성공하면 지움)
 #   last-failure              마지막 실패의 시각 · 이유 · 할 일 (탭으로 나눔, 메뉴 막대가 읽는다. 성공하면 지움)
+#   skipped-busy              손으로 돌렸는데 다른 예약 작업이 도는 중이라 시작하지 못한 시각 (메뉴 막대가 한 시간만 보인다. 점검을 시작하면 지움)
 #   seen.json                 이미 알린 지적              unread            아직 안 본 지적 (한 줄에 하나, 보고서를 열면 지움)
 #   changelog-failed          CHANGELOG 읽기 실패를 마지막으로 센 시각과 이어진 횟수
 #   last-changelog            CHANGELOG 를 마지막으로 읽은 시각. 첫 읽기부터 실패했으면 그때 보려던 범위의 시작 (다음에 며칠 치를 볼지 여기서 센다)
@@ -51,6 +52,7 @@ readonly REPORT="${STATE_DIR}/report.md"
 readonly UNREAD="${STATE_DIR}/unread"
 readonly GAVE_UP="${STATE_DIR}/gave-up"
 readonly LAST_FAILURE="${STATE_DIR}/last-failure"
+readonly SKIPPED_BUSY="${STATE_DIR}/skipped-busy"
 readonly ENABLED_AT="${STATE_DIR}/enabled-at"
 readonly ENABLED_FLAG="${HOME:-}/.config/dotfiles/harness-check"
 readonly AUTO_UPDATE_LOCK="${HOME:-}/.local/state/dotfiles-update/lock"
@@ -381,6 +383,7 @@ runCheck() {
     local repoOutcome changelogOutcome
 
     CHECK_RUNNING=1
+    rm -f "${SKIPPED_BUSY}"
     report "점검: 시작"
     refreshMenuBar
 
@@ -506,7 +509,7 @@ skipBusy() {
         return 0
     fi
 
-    helper record-failure "${STATE_DIR}" "${NOW}" "${PERIOD}" busy >/dev/null
+    printf '%s\n' "${NOW}" >"${SKIPPED_BUSY}"
     report "넘김: $1 도는 중 — 잠시 뒤 다시 돌리기"
 }
 

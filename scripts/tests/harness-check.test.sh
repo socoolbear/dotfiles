@@ -537,11 +537,16 @@ assertTrue "장비 점검이 도는 중: 넘김" said "장비 점검이 도는 �
 assertEq "장비 점검이 도는 중: 모델을 부르지 않음" 0 "$(countCalls repo)"
 assertTrue "장비 점검: pgrep 에 -a" grep -qx -- "-a" "${FAKE_DIR}/pgrep-args"
 assertTrue "도는 중: 실패로 세지 않음" test ! -e "${STATE}/failures"
-assertTrue "도는 중: 손으로 돌렸으면 메뉴 막대용 이유를 남김" fileContains "${STATE}/last-failure" "다른 예약 작업이 도는 중이라 시작하지 못함"
-rm "${STATE}/last-failure"
+assertEq "도는 중: 손으로 돌렸으면 메뉴 막대용 표시를 남김" "${TUESDAY}" "$(cat "${STATE}/skipped-busy")"
+assertTrue "도는 중: 실패 이유는 건드리지 않음" test ! -e "${STATE}/last-failure"
+rm "${STATE}/skipped-busy"
 runCheck "${TUESDAY}"
 assertTrue "도는 중: 예약 실행은 다음 평일로" said "다음 평일에 다시"
-assertTrue "도는 중: 예약 실행은 이유를 남기지 않음" test ! -e "${STATE}/last-failure"
+assertTrue "도는 중: 예약 실행은 표시를 남기지 않음" test ! -e "${STATE}/skipped-busy"
+echo "${TUESDAY}" > "${STATE}/skipped-busy"
+rm "${FAKE_DIR}/machine-check-running"
+runCheck "${TUESDAY}"
+assertTrue "점검을 시작하면 표시를 지움" test ! -e "${STATE}/skipped-busy"
 
 # 찾는 글이 실제 프로세스의 모양과 맞는지 진짜 pgrep 으로 본다
 pattern="$(tail -n 1 "${FAKE_DIR}/pgrep-args")"
@@ -791,7 +796,11 @@ EXTRA_ENV=(HARNESS_CHECK_REPO_URL="https://127.0.0.1:1/repo")
 runCheck "${TUESDAY}"
 assertTrue "네트워크 없음: 구분" said "네트워크에 닿지 않음"
 assertEq "네트워크 없음: 횟수에 넣지 않음" "${TUESDAY} 2" "$(cat "${STATE}/failures")"
-assertTrue "네트워크 없음: 메뉴 막대용 이유는 남김" fileContains "${STATE}/last-failure" "네트워크에 닿지 않음"
+assertTrue "네트워크 없음: 먼저 센 실패의 이유를 덮지 않음" fileContains "${STATE}/last-failure" "저장소를 받지 못함"
+rm "${STATE}/failures" "${STATE}/last-failure"
+runCheck "${TUESDAY}"
+assertTrue "네트워크만 없음: 메뉴 막대용 이유를 남김" fileContains "${STATE}/last-failure" "네트워크에 닿지 않음"
+assertTrue "네트워크만 없음: 횟수에 넣지 않음" test ! -e "${STATE}/failures"
 
 # python3 없음 — 장비의 python3 를 숨길 수 없어, 찾는 이름만 바꾼 사본으로 돌린다
 resetWorld
@@ -1143,7 +1152,17 @@ testPlugin() {
   runPlugin "${WEDNESDAY}"
   assertTrue "세 번 실패: 쉬는 날" menuHas "12월 29일 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
 
-  for reason in "네트워크에 닿지 않음" "python3 명령 없음" "다른 예약 작업이 도는 중이라 시작하지 못함"; do
+  writeStamp skipped-busy '2026-12-29 15:29'
+  runPlugin "${TUESDAY}"
+  assertTrue "시작하지 못함: 이유" menuHas "다른 예약 작업이 도는 중이라 시작하지 못함 | color=orange"
+  assertTrue "시작하지 못함: 할 일" menuHas "잠시 뒤 「지금 점검하기」 를 다시 누릅니다. | color=gray"
+  assertTrue "시작하지 못함: 실패 이유는 그대로" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
+  assertTrue "시작하지 못함: 쉬는 날도 그대로" menuHas "오늘 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
+  runPlugin "$(epochOf '2026-12-29 16:29')"
+  assertTrue "시작하지 못함: 한 시간이 지나면 치움" menuLacks "시작하지 못함"
+  rm "${STATE}/skipped-busy"
+
+  for reason in "네트워크에 닿지 않음" "python3 명령 없음"; do
     writeLastFailure '2026-12-29 15:20' "${reason}" "할 일"
     runPlugin "${TUESDAY}"
     assertTrue "${reason}: 이유" menuHas "${reason} | color=orange"

@@ -138,7 +138,7 @@ dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 받습
   | `last-failure` | 마지막 실패의 시각 · 이유 · 할 일 (탭으로 나눔). 메뉴 막대가 읽고, 성공하면 지움 |
   | `unread` | 아직 안 본 지적 (한 줄에 하나). 보고서를 열거나 출력하면 지움 |
   | `seen.json` | 이미 알린 지적. 지우면 다음 점검에서 모두 새 지적이 됨 |
-  | `changelog-failed` · `last-changelog` | CHANGELOG 읽기 실패를 마지막으로 센 시각과 이어진 횟수 (성공하면 지움) · 마지막으로 읽은 시각 |
+  | `changelog-failed` · `last-changelog` | CHANGELOG 읽기 실패를 마지막으로 센 시각과 이어진 횟수 (성공하면 지움) · 마지막으로 읽은 시각 (첫 읽기부터 실패했으면 그때 보려던 범위의 시작) |
   | `pending-mail` · `mail-failed` | 못 보낸 메일 · 이유. 다음 평일에 보내기만 다시 하고, 보내면 둘 다 지움 |
   | `lock/` · `work/` | 잠금 (죽었거나 2시간이 넘으면 치움) · 작업 폴더 (실행마다 비움) |
 

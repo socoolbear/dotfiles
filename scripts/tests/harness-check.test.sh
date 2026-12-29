@@ -537,6 +537,11 @@ assertTrue "장비 점검이 도는 중: 넘김" said "장비 점검이 도는 �
 assertEq "장비 점검이 도는 중: 모델을 부르지 않음" 0 "$(countCalls repo)"
 assertTrue "장비 점검: pgrep 에 -a" grep -qx -- "-a" "${FAKE_DIR}/pgrep-args"
 assertTrue "도는 중: 실패로 세지 않음" test ! -e "${STATE}/failures"
+assertTrue "도는 중: 손으로 돌렸으면 메뉴 막대용 이유를 남김" fileContains "${STATE}/last-failure" "다른 예약 작업이 도는 중이라 시작하지 못함"
+rm "${STATE}/last-failure"
+runCheck "${TUESDAY}"
+assertTrue "도는 중: 예약 실행은 다음 평일로" said "다음 평일에 다시"
+assertTrue "도는 중: 예약 실행은 이유를 남기지 않음" test ! -e "${STATE}/last-failure"
 
 # 찾는 글이 실제 프로세스의 모양과 맞는지 진짜 pgrep 으로 본다
 pattern="$(tail -n 1 "${FAKE_DIR}/pgrep-args")"
@@ -826,7 +831,7 @@ runCheck "${TUESDAY}"
 assertTrue "나머지 결과는 살아 있음" said "새 지적 1건"
 assertTrue "완료로 적음" test -f "${STATE}/last-success"
 assertEq "CHANGELOG 읽기 실패를 셈" "${TUESDAY} 1" "$(cat "${STATE}/changelog-failed")"
-assertTrue "읽지 못했으면 last-changelog 를 적지 않음" test ! -e "${STATE}/last-changelog"
+assertTrue "첫 읽기부터 실패: 보려던 범위의 시작을 적음" fileContains "${STATE}/last-changelog" "$(( TUESDAY - 35 * 86400 ))"
 assertTrue "보고서에 CHANGELOG 확인 불가" fileContains "${STATE}/report.md" "- CHANGELOG 확인 불가 (Claude 로그인이 풀렸거나 거절됨)"
 assertTrue "메일에 CHANGELOG 확인 불가" fileContains "${FAKE_DIR}/mail-prompt" "CHANGELOG 확인 불가"
 EXTRA_ENV=(HARNESS_CHECK_CHANGELOG_URL="${ROOT}/no-such-repo")
@@ -851,6 +856,38 @@ assertRecentDays() {
   runCheck "${TUESDAY}" --force
   assertTrue "보는 범위: ${1}" fileContains "${FAKE_DIR}/changelog-prompt" "최근 ${4}일에 추가된 줄"
 }
+
+# 인자: 주기. 첫 읽기가 실패하고 한 주기 뒤에 다시 읽는다 — 첫 회차가 보려던 줄까지 봐야 한다
+assertFirstReadFailure() {
+  local next=$(( TUESDAY + ${1} * 86400 ))
+  local base=$(( ${1} > 35 ? ${1} : 35 ))
+
+  resetWorld
+  runCheck "${TUESDAY}" --enable --every "${1}"
+  echo login > "${FAKE_DIR}/changelog-mode"
+  runCheck "${TUESDAY}"
+  rm "${FAKE_DIR}/changelog-mode"
+  runCheck "${next}" --force
+  assertTrue "주기 ${1} · 첫 읽기 실패: 다음 회차가 그 범위도 봄" fileContains "${FAKE_DIR}/changelog-prompt" "최근 $(( base + ${1} + 5 ))일에 추가된 줄"
+}
+
+# 인자: 주기. 하루 모자라면 세지 않고, 주기가 차면 두 번째로 세어 메일을 보낸다
+assertChangelogStreak() {
+  resetWorld
+  runCheck "${TUESDAY}" --enable --every "${1}"
+  echo login > "${FAKE_DIR}/changelog-mode"
+  runCheck "${TUESDAY}"
+  runCheck "$(( TUESDAY + (${1} - 1) * 86400 ))" --force
+  assertEq "주기 ${1} · CHANGELOG 연속 실패: 하루 모자라면 세지 않음" "${TUESDAY} 1" "$(cat "${STATE}/changelog-failed")"
+  runCheck "$(( TUESDAY + ${1} * 86400 ))" --force
+  assertEq "주기 ${1} · CHANGELOG 연속 실패: 주기가 차면 두 번째" "$(( TUESDAY + ${1} * 86400 )) 2" "$(cat "${STATE}/changelog-failed")"
+  assertTrue "주기 ${1} · CHANGELOG 연속 실패: 메일" fileContains "${FAKE_DIR}/mail-prompt" "CHANGELOG 확인 불가 (두 번 넘게 이어짐)"
+}
+
+for days in 7 30 90; do
+  assertFirstReadFailure "${days}"
+  assertChangelogStreak "${days}"
+done
 
 assertRecentDays "주기 7 · 읽은 적 없음 → 적어도 35일" 7 "" 40
 assertRecentDays "주기 90 · 읽은 적 없음" 90 "" 95
@@ -1106,7 +1143,7 @@ testPlugin() {
   runPlugin "${WEDNESDAY}"
   assertTrue "세 번 실패: 쉬는 날" menuHas "12월 29일 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
 
-  for reason in "네트워크에 닿지 않음" "python3 명령 없음"; do
+  for reason in "네트워크에 닿지 않음" "python3 명령 없음" "다른 예약 작업이 도는 중이라 시작하지 못함"; do
     writeLastFailure '2026-12-29 15:20' "${reason}" "할 일"
     runPlugin "${TUESDAY}"
     assertTrue "${reason}: 이유" menuHas "${reason} | color=orange"

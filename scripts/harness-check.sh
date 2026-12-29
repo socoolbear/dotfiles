@@ -31,7 +31,7 @@
 #   last-failure              마지막 실패의 시각 · 이유 · 할 일 (탭으로 나눔, 메뉴 막대가 읽는다. 성공하면 지움)
 #   seen.json                 이미 알린 지적              unread            아직 안 본 지적 (한 줄에 하나, 보고서를 열면 지움)
 #   changelog-failed          CHANGELOG 읽기 실패를 마지막으로 센 시각과 이어진 횟수
-#   last-changelog            CHANGELOG 를 마지막으로 읽은 시각 (다음에 며칠 치를 볼지 여기서 센다)
+#   last-changelog            CHANGELOG 를 마지막으로 읽은 시각. 첫 읽기부터 실패했으면 그때 보려던 범위의 시작 (다음에 며칠 치를 볼지 여기서 센다)
 #   pending-mail · mail-failed   보내지 못한 메일 · 이유 (다음 평일에 보내기만 다시 하고, 보내면 지운다)
 #   lock/ · work/             잠금 · 작업 폴더 (실행마다 비운다)
 # 메뉴 막대 (swiftbar/harness-check.5m.sh) 는 이 파일들만 읽는다. 켜짐 파일 ~/.config/dotfiles/harness-check 의 내용이 주기 (일수) 다.
@@ -499,6 +499,17 @@ findDotfiles() {
     (cd "$(dirname "${scriptPath}")/.." && pwd)
 }
 
+# 인자: 도는 중인 작업, force 또는 빈 값. 손으로 돌렸으면 메뉴 막대에도 이유를 남긴다 (누른 사람은 로그를 보지 않는다)
+skipBusy() {
+    if [[ -z "$2" ]]; then
+        report "넘김: $1 도는 중 — 다음 평일에 다시"
+        return 0
+    fi
+
+    helper record-failure "${STATE_DIR}" "${NOW}" "${PERIOD}" busy >/dev/null
+    report "넘김: $1 도는 중 — 잠시 뒤 다시 돌리기"
+}
+
 # 인자: 저장소, force 또는 빈 값. 잠금을 잡은 뒤의 일
 runLocked() {
     local dotfiles=$1
@@ -525,12 +536,12 @@ runLocked() {
     esac
 
     if isLockAlive "${AUTO_UPDATE_LOCK}"; then
-        report "넘김: dotfiles 자동 갱신이 도는 중 — 다음 평일에 다시"
+        skipBusy "dotfiles 자동 갱신이" "${force}"
         return 0
     fi
 
     if isMachineCheckRunning; then
-        report "넘김: 주간 장비 점검이 도는 중 — 다음 평일에 다시"
+        skipBusy "주간 장비 점검이" "${force}"
         return 0
     fi
 

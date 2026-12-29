@@ -11,7 +11,7 @@
 
 `launchd/*.plist` 는 **틀**입니다. `make sync` 가 부르는 `scripts/launchd-agents.sh sync` 가 틀의 `@HOME@` 을 그 장비의 홈 경로로 채워 `~/Library/LaunchAgents/` 에 plist 를 만들고, 내용이 바뀌었으면 `bootout` → `bootstrap` 으로 다시 겁니다 (내용이 같으면 파일을 다시 쓰지 않고, 걸려 있지 않을 때만 겁니다 — 멱등). `launchd/` 에 있는 틀이 곧 등록 목록입니다.
 
-- **왜 생성인가** — 시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램 의 백그라운드 항목 이름은 plist 가 실행하는 파일 (`ProgramArguments` 첫 칸) 의 끝 이름입니다 (`sfltool dumpbtm` 의 `Name` · `Executable Path` 로 확인, 심링크는 풀지 않음). plist 는 `$HOME` 을 풀지 못해 예전에는 `/bin/bash -c 'exec "$HOME/.local/bin/…"'` 를 거쳤고, 그래서 셋 다 "bash" 로 떴습니다. 지금은 `~/.local/bin/<작업 이름>` 을 직접 불러 `brew-scheduled-update` · `dotfiles-machine-check` · `dotfiles-auto-update` · `mcp-secret-env` (키체인 비밀값 사본 정리 · 만료 임박 알림 — `docs/secrets.md` 「1Password 인증 창 줄이기」) 로 뜹니다. 저장소에는 틀만 있고 절대 경로가 든 plist 는 장비에만 있습니다
+- **왜 생성인가** — 시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램 의 백그라운드 항목 이름은 plist 가 실행하는 파일 (`ProgramArguments` 첫 칸) 의 끝 이름입니다 (`sfltool dumpbtm` 의 `Name` · `Executable Path` 로 확인, 심링크는 풀지 않음). plist 는 `$HOME` 을 풀지 못해 예전에는 `/bin/bash -c 'exec "$HOME/.local/bin/…"'` 를 거쳤고, 그래서 셋 다 "bash" 로 떴습니다. 지금은 `~/.local/bin/<작업 이름>` 을 직접 불러 `brew-scheduled-update` · `dotfiles-machine-check` · `dotfiles-auto-update` · `harness-monthly-check` · `mcp-secret-env` (키체인 비밀값 사본 정리 · 만료 임박 알림 — `docs/secrets.md` 「1Password 인증 창 줄이기」) 로 뜹니다. 저장소에는 틀만 있고 절대 경로가 든 plist 는 장비에만 있습니다
 - **표식** — 만든 plist 의 둘째 줄에 `<!-- dotfiles-generated: … -->` 주석을 넣습니다. 자동 정리 · `make clean` 은 이 표식이 있거나 이 저장소의 `launchd/` 를 가리키는 링크인 것만 지웁니다
 - **자동 정리** — 라벨이 `com.socoolbear.` 로 시작하고 틀이 없는 plist 가운데 ① 이 저장소의 `launchd/` 를 가리키는 끊긴 심링크 (생성 방식 이전에 걸었던 작업을 저장소에서 지운 경우) ② 표식이 든 파일 은 `bootout` 하고 지웁니다. 치운 것은 `==> launchd: <라벨>: 내리고 plist 를 치움 (사유)` 로 출력돼 손으로 돌린 `make sync` 는 터미널에, 자동 갱신이 부른 것은 `~/Library/Logs/dotfiles-auto-update.log` 에 남습니다. 둘 다 아니면 (다른 저장소 · 앱이 깐 것, 표식 없는 파일) 건드리지 않습니다 — 실행 파일이 없는 남의 예약 작업은 장비 점검 (`machine.sh` §4) 이 WARN 으로 알리기만 합니다
 - **지우는 경로** — 폴더 (`$HOME/Library/LaunchAgents`) 와 접두사 (`com.socoolbear.`) 는 고정 문자열이고, 지우는 대상은 그 폴더의 `com.socoolbear.*.plist` 글롭에 걸린 파일 하나씩입니다 (`rm -f`, `-r` 없음). `HOME` 이 비었거나 `/` · 상대 경로 · 없는 폴더면 아무것도 하지 않고 멈춥니다
@@ -105,6 +105,37 @@ dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 받습
 - 등록 · 해제는 다른 예약과 같이 `make sync` · `make clean`. 끄려면 `launchctl bootout gui/$(id -u)/com.socoolbear.dotfiles-auto-update` (다음 `make sync` 때 다시 등록됩니다)
 
 저장소 안에서 끝나는 점검 (`doctor.sh --repo-only`) 은 GitHub Actions `.github/workflows/check.yml` 이 push · PR · 주 1회 (월 09:00 KST) 돌립니다. 끄려면 GitHub 저장소의 Actions 탭에서 그 workflow 를 Disable 합니다.
+
+## 하네스 월간 점검 (launchd)
+
+공개 저장소 `cc-marketplace` 의 전체 점검을 한 장비에서 한 달에 한 번 돌립니다. **점검 · 보고서 · 메일만 합니다** — 아무것도 고치지 않고, 사용자의 체크아웃을 건드리지 않습니다 (실행마다 새로 clone). 점검 항목의 원본은 그 저장소의 `harness-improve` 플러그인에 있는 `checks.md` 「전체 점검 항목」 표이고, dotfiles 에 옮겨 적지 않습니다.
+
+- **켜기 · 끄기** — 기본은 꺼짐입니다. 예약은 `make sync` 를 한 모든 장비에 걸리지만 켜짐 파일 (`~/.config/dotfiles/harness-monthly-check`) 이 있는 장비에서만 일합니다. 켜기 `harness-monthly-check --enable`, 끄기 `harness-monthly-check --disable`. 같은 메일이 겹치지 않게 한 대에서만 켭니다
+- **손으로** — 지금 돌리기 `make harness-check` (시각 · 이번 달 완료 · 실패 횟수를 보지 않음. 꺼져 있거나 다른 실행이 도는 중이면 돌지 않음), 로그 `make harness-check-log`, 마지막 보고서 `make harness-check-report`
+- `launchd/com.socoolbear.harness-monthly-check.plist` — **평일 (월~금) 15:30**. 장비 점검 (월 14:00) · 자동 갱신 (매일 11:00) 과 겹치지 않는 낮입니다. 평일마다 불러 이번 달에 끝났으면 바로 넘기므로, 잠자거나 꺼져 있던 날이 있어도 그 달 안에 한 번은 돕니다. 밀린 예약이 밤 · 주말에 깨어나며 뜨면 (평일 09~19시가 아니면) 넘깁니다. 자동 갱신이나 장비 점검이 도는 중일 때도 다음 평일로 넘깁니다 (장비 점검에는 잠금이 없어 `pgrep -a` 로 프로세스를 봄)
+- `scripts/harness-monthly-check.sh` (`~/.local/bin/harness-monthly-check`) 가 순서 · 잠금 · 모델 실행 · 메일을, `scripts/harness-monthly-check.py` 가 표 읽기 · 재료 · 결과 검증 · 중복 판정 · 보고서를 맡습니다. 순서:
+  1. **재료** (모델 없음) — 새 clone, 그 안의 `health.sh` 출력, 플러그인마다 최근 커밋 목록, 주간 장비 점검이 남긴 사용 집계 (10일 안의 것에서 이 저장소의 플러그인 · 스킬 이름과 횟수만), 플러그인 켜짐 여부, 장비 점검의 건수. 없는 것은 보고서의 「확인 불가」 에 적힙니다
+  2. **저장소 읽기** — clone 과 재료만 있는 폴더에서 Opus 가 읽습니다 (15분 · $5 까지)
+  3. **CHANGELOG 읽기** — 다른 실행 · 다른 폴더입니다 (10분 · $2 까지). Claude Code CHANGELOG 에서 플러그인마다 마지막 커밋 뒤에 추가되고 이름이 든 줄과, 최근 35일에 추가된 줄을 봅니다 (전부 넣으면 오래 안 고친 플러그인 때문에 1MB 를 넘음). 외부 글은 여기서만 읽고 결과는 플러그인 · 항목 번호 · 줄 번호뿐입니다
+  4. **걸러내기** (모델 없음) — 실재하지 않는 플러그인 · 경로 · 항목 번호 · 줄 번호를 빼고, 이미 알린 지적을 가릅니다
+- **모델의 권한** — 두 읽기 모두 `--restricted --safe-mode --strict-mcp-config` 에 도구는 `Read` · `Grep` · `Glob` 뿐입니다. 쓰기 · 명령 · 네트워크 도구가 없고 자기 폴더 밖을 읽지 못합니다. 결과는 JSON 형식 (`--json-schema`) 으로만 받습니다
+- **보고서** — `~/.local/state/harness-monthly-check/report.md` · `report.json`. 지적마다 판정 · 플러그인 · 경로 · 근거 · 추천과, 새 세션에 그대로 붙일 한 줄이 있습니다. 새 지적과 이미 알린 지적을 나누고, 확인하지 못한 신호와 단계별 시간 · 비용을 적습니다. 지적은 모델이 찾은 후보라 처리할 때 근거를 다시 봅니다
+- **메일** — 새 지적이 있을 때, CHANGELOG 읽기가 두 달 이어 실패했을 때 (그 뒤로도 두 달마다), 이번 달에 세 번 실패했을 때만 한 통입니다 (`scripts/send-mail.sh`, 장비 점검과 같은 것). 고정 문구 · 판정 이름 · 플러그인 이름 · 저장소 안 경로와 보고서를 읽는 명령 한 줄만 넣고, 모델이 쓴 근거 · 추천은 넣지 않습니다. 새 지적이 없으면 보내지 않고 로그에만 남깁니다
+- **같은 지적은 다시 알리지 않습니다** — 판정 · 플러그인 · 경로가 같으면 같은 지적입니다. 그 파일이나 폴더의 내용이 바뀌었을 때만 다시 알립니다. 경로가 없거나 결정 기록 (`docs/evolution`) 을 가리키면 그 플러그인에 파일이 더해지거나 빠졌을 때, CHANGELOG 지적은 다른 줄일 때 새 지적으로 봅니다. 시간이 지났다고 다시 알리지는 않습니다
+- **실패** — 이유를 로그인 · 한도 · 시간 초과 · 결과 형식 · clone · 표 읽기 · 명령 없음 · 알 수 없음으로 나눠 로그에 남기고 다음 평일에 다시 합니다. 이번 달 세 번째 실패에서 메일을 보내고 다음 달까지 쉽니다. 네트워크에 닿지 않은 것은 횟수에 넣지 않습니다. CHANGELOG 읽기만 실패하면 나머지 결과는 살리고 "CHANGELOG 확인 불가" 로 적습니다. 로그인이 풀리면 메일도 못 보내므로 (같은 `claude` 를 씀) 장비 점검의 WARN 과 `make harness-check-log` 로 봅니다
+- **상태 파일** `~/.local/state/harness-monthly-check/` (폴더 `700` · 파일 `600`):
+
+  | 파일 | 뜻 |
+  |---|---|
+  | `last-success` · `enabled-at` | 마지막으로 끝난 시각 · 켠 시각 |
+  | `failures` · `gave-up` | 이번 달 실패 횟수 · 세 번 실패함 (성공하면 지움) |
+  | `seen.json` | 이미 알린 지적. 지우면 다음 점검에서 모두 새 지적이 됨 |
+  | `changelog-failed` | CHANGELOG 읽기가 이어서 실패한 달 |
+  | `pending-mail` · `mail-failed` | 못 보낸 메일 · 이유. 다음 평일에 보내기만 다시 하고, 보내면 둘 다 지움 |
+  | `lock/` · `work/` | 잠금 (죽었거나 2시간이 넘으면 치움) · 작업 폴더 (실행마다 비움) |
+
+- **장비 점검** (`machine.sh` §4) — 켠 장비에서 `gave-up` 이나 `mail-failed` 가 있거나, 40일 넘게 끝난 적이 없거나, 켠 기록은 있는데 켜짐 파일이 사라졌으면 WARN 입니다
+- 로그: `~/Library/Logs/harness-monthly-check.log` (1MB 초과 시 `.1` 로 로테이션). 등록 · 해제는 다른 예약과 같이 `make sync` · `make clean`
 
 ## oh-my-tmux 주의사항
 

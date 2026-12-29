@@ -17,6 +17,9 @@ MAIL_FAILED_FLAG="${H}/.local/state/dotfiles-machine-check/mail-failed"
 UPDATE_STATUS="${H}/.local/state/dotfiles-update/status"
 UPDATE_MAIL_FAILED_FLAG="${H}/.local/state/dotfiles-update/mail-failed"
 UPDATE_STALE_DAYS=3
+HARNESS_CHECK_STATE="${H}/.local/state/harness-monthly-check"
+HARNESS_CHECK_ENABLED="${H}/.config/dotfiles/harness-monthly-check"
+HARNESS_CHECK_STALE_DAYS=40
 GUARD_LOGS="${H}/.cc-safety-net/logs"
 BACKUP_DIR="${H}/backup_dotfiles"
 NOW=$(date +%s)
@@ -229,7 +232,8 @@ fi
 
 # --- 4. 예약 작업 ---
 # dotfiles 의 launchd 작업이 등록돼 있는가, Homebrew 예약 갱신이 최근 48시간 안에 돌았고 오래 걸리거나 실패하지 않았는가,
-# dotfiles 자동 갱신이 며칠째 돌지 않았거나 직접 확인 필요 · 실패가 며칠째 이어지지 않는가.
+# dotfiles 자동 갱신이 며칠째 돌지 않았거나 직접 확인 필요 · 실패가 며칠째 이어지지 않는가,
+# 하네스 월간 점검을 켠 장비에서 그 점검이 멈추지 않았는가.
 echo "## 4. 예약 작업"
 
 for plist in "${DOTFILES}"/launchd/*.plist; do
@@ -357,6 +361,35 @@ fi
 # 자동 갱신도 확인할 것이 새로 생기면 메일로 알린다. 못 보냈으면 다음 실행 때 다시 보내고, 그동안 남은 표시 파일을 WARN 으로 올린다
 if [[ -f "${UPDATE_MAIL_FAILED_FLAG}" ]]; then
   warn "dotfiles 자동 갱신이 확인할 것을 메일로 알리지 못함: $(head -c 200 "${UPDATE_MAIL_FAILED_FLAG}") — 로그 (make auto-update-log) 확인, 다음 발송이 성공하면 사라진다"
+fi
+
+# 하네스 월간 점검 (scripts/harness-monthly-check.sh) 은 켠 장비에서만 돈다. 끈 장비 (켜짐 파일 · 켠 시각이 모두 없음) 는 보지 않는다
+# 파일의 첫 칸이 epoch 초다. 없거나 숫자가 아니면 0
+harness_check_epoch() {
+  local epoch=""
+  [[ -f "${1}" ]] && read -r epoch _ < "${1}"
+  [[ "${epoch}" =~ ^[0-9]+$ ]] || epoch=0
+  printf '%s' "${epoch}"
+}
+
+if [[ -f "${HARNESS_CHECK_ENABLED}" ]]; then
+  [[ ! -f "${HARNESS_CHECK_STATE}/gave-up" ]] \
+    || warn "하네스 월간 점검이 세 번 실패해 멈춤: $(head -c 200 "${HARNESS_CHECK_STATE}/gave-up") — 로그 (make harness-check-log) 확인 뒤 make harness-check"
+  [[ ! -f "${HARNESS_CHECK_STATE}/mail-failed" ]] \
+    || warn "하네스 월간 점검이 결과를 메일로 알리지 못함: $(head -c 200 "${HARNESS_CHECK_STATE}/mail-failed") — 로그 (make harness-check-log) 확인, 다음 발송이 성공하면 사라진다"
+
+  harness_success=$(harness_check_epoch "${HARNESS_CHECK_STATE}/last-success")
+  harness_since=$(harness_check_epoch "${HARNESS_CHECK_STATE}/enabled-at")
+  (( harness_success > harness_since )) && harness_since=${harness_success}
+  harness_days=$(( (NOW - harness_since) / 86400 ))
+
+  if (( harness_since == 0 )); then
+    warn "하네스 월간 점검: 켠 시각과 끝난 기록이 없음 (harness-monthly-check --enable 로 다시 켜기)"
+  elif (( harness_days > HARNESS_CHECK_STALE_DAYS )); then
+    warn "하네스 월간 점검: ${harness_days}일 넘게 끝난 적 없음 (make harness-check-log · launchd 작업 확인)"
+  fi
+elif [[ -f "${HARNESS_CHECK_STATE}/enabled-at" ]]; then
+  warn "하네스 월간 점검의 켜짐 파일이 사라짐: 켠 기록은 있는데 돌지 않는다 (harness-monthly-check --enable 로 켜거나 --disable 로 끄기)"
 fi
 
 # --- 5. 파괴적 명령 가드 (판단 재료) ---

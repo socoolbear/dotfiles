@@ -22,6 +22,9 @@ make machine-check     # 주 1회 장비 점검을 지금 즉시 실행 — mach
 make machine-check-log # 장비 점검 최근 로그 확인
 make auto-update       # dotfiles · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음
 make auto-update-log   # 자동 갱신 상태 (대상별 최신 / 받음 / 확인할 것과 상세) 와 최근 로그 확인
+make harness-check     # 하네스 월간 점검 (launchd 평일 15:30, 켠 장비에서만 월 1회) 을 지금 즉시 실행 — 켜기 · 끄기: harness-monthly-check --enable · --disable
+make harness-check-log    # 하네스 월간 점검 최근 로그 확인
+make harness-check-report # 하네스 월간 점검의 마지막 보고서 (~/.local/state/harness-monthly-check/report.md)
 make sync        # 심볼릭 링크 생성 (oh-my-zsh, oh-my-tmux 자동 설치)
 make mise        # mise/config.toml 의 글로벌 도구 설치 (node, go)
 make npm         # NPM globals (npm/globals.txt + @nestjs/cli)

@@ -24,7 +24,7 @@
 # 상태 폴더 ~/.local/state/harness-monthly-check/ (폴더 700 · 파일 600):
 #   report.md · report.json   마지막 보고서
 #   last-success              마지막으로 끝난 시각        enabled-at        켠 시각
-#   failures                  이번 달 실패 횟수           gave-up           이번 달에 세 번 실패함 (성공하면 지움)
+#   failures                  이번 달 실패 횟수           gave-up           세 번 실패했거나 python3 가 없음 (성공하면 지움)
 #   seen.json                 이미 알린 지적              changelog-failed  CHANGELOG 읽기가 이어서 실패한 달
 #   pending-mail · mail-failed   보내지 못한 메일 · 이유 (다음 평일에 보내기만 다시 하고, 보내면 지운다)
 #   lock/ · work/             잠금 · 작업 폴더 (실행마다 비운다)

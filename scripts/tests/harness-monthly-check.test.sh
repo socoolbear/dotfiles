@@ -527,17 +527,39 @@ resetWorld
 enableCheck
 printf '%s\n' "# 알파" "끊긴 참조" > "${MARKET}/${SKILL_PATH}"
 fixtureCommit "${MARKET}" 2026-11-20 "참조"
-jq -n --arg path "${SKILL_PATH}" '{findings:[{row:3, plugin:"alpha", path:$path, line:2, evidence:"x", recommendation:"x"}], unchecked:[]}' > "${FAKE_DIR}/repo.json"
+
+# 인자: SKILL.md 의 줄 번호...
+writeLineFindings() {
+  jq -n --arg path "${SKILL_PATH}" '{findings:[$ARGS.positional[] | {row:3, plugin:"alpha", path:$path, line:tonumber, evidence:"x", recommendation:"x"}], unchecked:[]}' \
+    --args "$@" > "${FAKE_DIR}/repo.json"
+}
+
+writeLineFindings 2
 runCheck "${TUESDAY}"
 assertTrue "파일의 줄: 처음 알림" said "새 지적 1건"
 printf '%s\n' "# 알파" "딴 줄" "끊긴 참조" > "${MARKET}/${SKILL_PATH}"
 fixtureCommit "${MARKET}" 2026-11-21 "딴 줄"
+writeLineFindings 3
 runCheck "${TUESDAY}" --force
 assertTrue "파일의 줄: 다른 줄만 바뀌면 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
 printf '%s\n' "# 알파" "또 끊긴 참조" > "${MARKET}/${SKILL_PATH}"
 fixtureCommit "${MARKET}" 2026-11-22 "짚은 줄"
+writeLineFindings 2
 runCheck "${TUESDAY}" --force
 assertTrue "파일의 줄: 짚은 줄이 바뀌면 다시 알림" said "새 지적 1건"
+printf '%s\n' "# 알파" "문제 가" "문제 나" > "${MARKET}/${SKILL_PATH}"
+fixtureCommit "${MARKET}" 2026-11-23 "문제 둘"
+writeLineFindings 2 3
+runCheck "${TUESDAY}" --force
+assertTrue "파일의 줄: 한 파일의 두 지적을 함께 알림" said "새 지적 2건"
+printf '%s\n' "# 알파" "문제 가" "고침" > "${MARKET}/${SKILL_PATH}"
+fixtureCommit "${MARKET}" 2026-11-24 "하나만 고침"
+writeLineFindings 2
+runCheck "${TUESDAY}" --force
+assertTrue "파일의 줄: 하나만 고쳐도 나머지는 반복하지 않음" said "새 지적 0건 · 이미 알린 지적 1건"
+writeLineFindings 999
+runCheck "${TUESDAY}" --force
+assertTrue "파일의 줄: 없는 줄이면 짚지 않은 것으로" said "새 지적 0건 · 이미 알린 지적 1건"
 
 resetWorld
 enableCheck

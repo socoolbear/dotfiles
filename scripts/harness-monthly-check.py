@@ -694,11 +694,26 @@ def line_digest(repo, path, line):
 
 
 def is_told(finding, entry, repo):
-    """이미 알린 지적인가 — 바탕값이 같거나, 알릴 때 짚은 줄이 그 파일에 그대로 있으면 (다른 줄만 바뀜) 그렇다."""
+    """이미 알린 지적인가 — 바탕값이 같거나, 짚은 줄이 전에 알린 줄이면 (다른 줄만 바뀜) 그렇다."""
     if not entry:
         return False
 
-    return entry.get("baseline") == finding["baseline"] or bool(entry.get("spot")) and entry["spot"] in line_digests(repo, finding["path"])
+    if entry.get("baseline") == finding["baseline"]:
+        return True
+
+    spots = set(entry.get("spots", []))
+
+    if finding["spot"]:
+        return finding["spot"] in spots
+
+    # 이번에는 줄을 짚지 않았다 — 전에 알린 줄이 하나라도 남아 있으면 그 지적으로 본다
+    return not spots.isdisjoint(line_digests(repo, finding["path"]))
+
+
+def told_entry(finding, entry, now):
+    """알린 기록. 한 파일에 지적이 여럿일 수 있어 짚은 줄을 쌓는다."""
+    spots = {*(entry or {}).get("spots", []), finding["spot"]} - {""}
+    return {"baseline": finding["baseline"], "spots": sorted(spots), "notifiedAt": format_time(now)}
 
 
 def is_line_number(value):
@@ -980,7 +995,7 @@ def finish(work, state, now, changelog_outcome, seconds):
         write_pending_mail(state, subject, body)
 
     for finding in fresh:
-        seen[finding["key"]] = {"baseline": finding["baseline"], "spot": finding["spot"], "notifiedAt": format_time(now)}
+        seen[finding["key"]] = told_entry(finding, seen.get(finding["key"]), now)
 
     write_json(seen_path, seen)
     write_text(os.path.join(state, "last-success"), f"{now} {format_time(now)}\n")

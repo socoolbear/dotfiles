@@ -14,6 +14,42 @@
 #   AUTH_REFRESH_MCP_SERVERS=("example-mcp=https://example.invalid/mcp")   # HTTP MCP 엔드포인트 점검 (이름=URL)
 # 시험: bash scripts/tests/auth-refresh.test.sh (가짜 명령 · 임시 HOME 으로만 돈다)
 
+# 서버에 5초 안에 닿는지 본다. 주소는 host · host:port · https://host 꼴을 받고, 포트가 없으면 443
+# nc 의 -G 는 IP 주소 하나마다 따로 세므로, 이름 풀이와 모든 주소를 합친 5초는 perl 의 alarm 으로 끊는다
+_auth-refresh-reachable() {
+    local address="${1#*://}"
+    address="${address%%/*}"
+    local port=443
+    [[ "${address}" == *:* ]] && port="${address##*:}"
+    # 하위 셸은 alarm 으로 끝났다는 셸의 알림이 화면에 나오지 않게 한다
+    ( perl -e 'alarm 5; exec @ARGV or exit 1' nc -z -G 2 "${address%%:*}" "${port}" </dev/null ) >/dev/null 2>&1
+}
+
+# 닿을 때까지 VPN 확인을 안내하고 재시도를 묻는다. 닿으면 0, 건너뛰거나 (s · Ctrl-C) 물을 수 없으면 1
+#   $1 서버, $2 물어도 되는지 (1 이면 묻는다)
+_auth-refresh-wait-reachable() {
+    local answer checkExit
+    while true; do
+        echo "ArgoCD 서버 접속 확인 중 (${1}, 최대 5초)" >&2
+        checkExit=0
+        _auth-refresh-reachable "${1}" || checkExit=$?
+        (( checkExit == 0 )) && return 0
+        # 130 은 확인하는 동안 누른 Ctrl-C
+        (( checkExit == 130 )) && return 1
+
+        echo "⚠️  ${1} 에 닿지 않습니다 — VPN 이 끊겼을 수 있습니다." >&2
+        (( ${2} )) || return 1
+        printf '   VPN 을 연결한 뒤 Enter = 다시 시도, s = 건너뛰기: ' >&2
+        # 부르는 쪽의 표준 입력은 서버 목록이라 터미널에서 직접 읽는다
+        # auth-refresh 의 trap ':' 아래에서는 read 가 Ctrl-C 뒤에도 계속 기다리므로, trap 을 푼 하위 셸에서 읽는다
+        if ! answer="$(trap - INT; read -r answer </dev/tty && printf '%s' "${answer}")"; then
+            echo >&2
+            return 1
+        fi
+        [[ "${answer}" == [sS]* ]] && return 1
+    done
+}
+
 auth-refresh() {
     setopt localoptions localtraps
     # Ctrl-C 는 돌고 있는 단계만 끊고 다음 단계와 결과 줄까지 간다
@@ -57,6 +93,8 @@ auth-refresh() {
     local onePassword="실패" sso="실패" gomResult="실패" browser="실패"
     local ssoSession tokenFile expiresAt now
     local argocdFailed=0 argocdConfig result argocdDump
+    local canAsk=0
+    [[ -t 0 && -t 1 ]] && canAsk=1
     local -a argocdLines
     local gomExpires mcpEntry mcpName mcpUrl mcpBody mcpCurlOk mcpCache mcpResult
     local -a mcpServers mcpLines
@@ -138,6 +176,12 @@ PY
                 now="$(date '+%s')"
                 if (( ! forceLogin )) && [[ "${expiresAt}" =~ ^[0-9]+$ ]] && (( expiresAt > now + 300 )); then
                     result="건너뜀 (토큰이 아직 유효)"
+                elif ! _auth-refresh-wait-reachable "${ctx}" "${canAsk}"; then
+                    # argocd 는 서버에 닿지 않으면 아무 말 없이 오래 멈추므로 부르지 않는다
+                    result="실패 (서버에 닿지 않음 — VPN 연결 뒤 auth-refresh argocd)"
+                    argocdFailed=1
+                    # 한 번 건너뛰면 남은 서버는 묻지 않고 확인만 한다
+                    canAsk=0
                 elif argocd login "${ctx}" --sso; then
                     result="성공"
                 else

@@ -50,9 +50,10 @@ auth-refresh aws argocd      고른 단계만 (all | sso | 1p | aws | argocd | g
 
 1. `~/.config/argocd/config` (또는 `ARGOCD_CONFIG_DIR` 아래 `config`) 를 읽습니다.
 2. 각 컨텍스트마다 `contexts[].name` 으로 `users[].name` 을 찾고, 그 사용자의 `auth-token` (JWT) 가운데 둘째 조각 (payload) 을 base64url 로 풀어 `exp` (Unix epoch 초) 를 읽습니다.
-3. `exp` 가 지금 + 300초보다 크면 유효로 보고 건너뜁니다. 아니면 `argocd login <contexts[].server> --sso` 를 실행합니다.
-4. 컨텍스트마다 결과 줄을 하나씩 출력합니다. `argocd` 명령이 없거나 설정 파일이 없으면 실패로 셉니다.
-5. 이 읽기는 `python3` 와 PyYAML (`import yaml`) 이 있어야 합니다. 없으면 설정을 못 읽어 컨텍스트가 0개가 되고 실패로 끝납니다.
+3. `exp` 가 지금 + 300초보다 크면 유효로 보고 건너뜁니다. 아니면 로그인합니다.
+4. 로그인 전에 서버에 닿는지 `nc` 로 확인합니다 (서버 하나에 모두 합쳐 5초까지, 확인하는 동안 한 줄로 알림). 닿으면 `argocd login <contexts[].server> --sso` 를 실행합니다. 닿지 않으면 VPN 이 끊겼을 수 있다고 알리고 묻습니다 — VPN 을 연결한 뒤 Enter 는 다시 시도, `s` · Ctrl-C 는 건너뛰기입니다 (확인하는 동안의 Ctrl-C 도 같습니다). 건너뛴 서버는 실패로 세고, 남은 서버는 묻지 않고 확인만 합니다. 터미널이 아니면 묻지 않고 실패로 셉니다.
+5. 컨텍스트마다 결과 줄을 하나씩 출력합니다. `argocd` 명령이 없거나 설정 파일이 없으면 실패로 셉니다.
+6. 이 읽기는 `python3` 와 PyYAML (`import yaml`) 이 있어야 합니다. 없으면 설정을 못 읽어 컨텍스트가 0개가 되고 실패로 끝납니다.
 
 ### gom — gom CLI 로그인
 
@@ -124,10 +125,11 @@ chmod 600 ~/.config/zsh/auth-refresh.local.zsh
 bash scripts/tests/auth-refresh.test.sh
 ```
 
-가짜 `1p-warmup` · `mcp-secret-env` · `aws` · `argocd` · `gom` · `curl` · `open` 을 PATH 맨 앞에 두고 임시 HOME 에 가짜 `~/.aws/config` · SSO 토큰 캐시 · argocd 설정 · `~/.gom/whoami.json` · curl 응답 · `~/.claude/mcp-needs-auth-cache.json` 을 만들어 돕니다. 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않습니다. 인자 없음, `sso`, `-f sso`, `sso` 의 1Password 갱신 필요 · 불필요 · 확인 실패 · 명령 없음, 단계 선택, 별칭, 모르는 인자, 토큰 만료 · 유효 건너뜀, gom 토큰 유효 · 만료 · `-f` · 명령 없음, mcp 응답 정상 · needs-auth 캐시 정리 · `result` 없음 · 로컬 설정 없음 건너뛰기, 로컬 설정 없음의 브라우저 건너뛰기를 봅니다.
+가짜 `1p-warmup` · `mcp-secret-env` · `aws` · `argocd` · `gom` · `curl` · `nc` · `open` 을 PATH 맨 앞에 두고 임시 HOME 에 가짜 `~/.aws/config` · SSO 토큰 캐시 · argocd 설정 · `~/.gom/whoami.json` · curl 응답 · `~/.claude/mcp-needs-auth-cache.json` 을 만들어 돕니다. 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않습니다. 인자 없음, `sso`, `-f sso`, `sso` 의 1Password 갱신 필요 · 불필요 · 확인 실패 · 명령 없음, 단계 선택, 별칭, 모르는 인자, 토큰 만료 · 유효 건너뜀, gom 토큰 유효 · 만료 · `-f` · 명령 없음, mcp 응답 정상 · needs-auth 캐시 정리 · `result` 없음 · 로컬 설정 없음 건너뛰기, 로컬 설정 없음의 브라우저 건너뛰기, ArgoCD 서버에 닿지 않을 때의 안내 · 재시도 · 건너뛰기 (가짜 터미널) · 5초 제한을 봅니다.
 
 ## 알려진 함정
 
+- **VPN 이 끊기면 `argocd login` 은 말없이 멈춤** — 서버에 연결된 뒤에야 브라우저를 열므로, 닿지 않으면 아무 출력 없이 오래 기다립니다. 바로 앞의 AWS 로그인이 멈춘 것처럼 보입니다. 그래서 로그인 전에 접속을 먼저 확인합니다.
 - **ArgoCD SSO 포트 8085** — `argocd login --sso` 는 브라우저에서 돌아올 콜백을 `localhost:8085` 에 엽니다. 다른 프로그램이 8085 를 쓰고 있으면 로그인이 멈추거나 실패합니다. 브라우저 로그인을 마치기 전에 포트를 비웁니다.
 - **gom `init` 은 고정 포트와 타임아웃** — `gom init` 은 `localhost:9876` 고정 포트에서 OAuth 콜백을 받고 Google OAuth 브라우저를 엽니다. 최대 2분 기다리며 `~/.gom/config.json` 을 씁니다. 9876 이 사용 중이거나 그 시간 안에 브라우저 로그인을 마치지 않으면 실패합니다.
 - **mcp 단계는 인증 없이 연결만 확인** — `initialize` 요청에 인증 정보를 보내지 않고 응답에 `"result"` 가 있는지만 봅니다. 인증이 필요한 서버는 실패로 나올 수 있고, needs-auth 캐시 정리는 응답이 성공했을 때만 합니다.

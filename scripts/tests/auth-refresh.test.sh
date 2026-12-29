@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# auth-refresh 시험 — 가짜 1p-warmup · mcp-secret-env · aws · argocd · gom · curl · open 을 PATH 맨 앞에 두고, HOME 을 임시 폴더로 돌려 돈다.
+# auth-refresh 시험 — 가짜 1p-warmup · mcp-secret-env · aws · argocd · gom · curl · nc · open 을 PATH 맨 앞에 두고, HOME 을 임시 폴더로 돌려 돈다.
 # 실제 브라우저 · 로그인 · AWS · ArgoCD · MCP 서버는 건드리지 않는다. 모두 통과하면 0, 하나라도 어긋나면 1.
 # 사용: bash scripts/tests/auth-refresh.test.sh
 set -euo pipefail
@@ -105,6 +105,19 @@ fi
 exit 0
 EOF
 chmod +x "${BIN}/curl"
+
+# 서버 접속 확인 — ~/.nc-fail 에 남은 횟수만큼 실패하고 (파일이 없으면 닿음), ~/.nc-hang 이 있으면 응답 없이 멈춘다. 부른 인자는 ~/nc.args 에만 남긴다
+cat > "${BIN}/nc" <<EOF
+#!/bin/bash
+set -euo pipefail
+echo "\$*" >> "\${HOME}/nc.args"
+[[ -e "\${HOME}/.nc-hang" ]] && exec sleep 15
+left="\$(cat "\${HOME}/.nc-fail" 2>/dev/null || echo 0)"
+(( left == 0 )) && exit 0
+echo "\$(( left - 1 ))" > "\${HOME}/.nc-fail"
+exit 1
+EOF
+chmod +x "${BIN}/nc"
 
 #--------------------------------------------------------------------------
 # 설정 · 토큰 도우미
@@ -222,6 +235,44 @@ runAuth() {
     zsh -f -c 'source "$0"; auth-refresh "$@"' "${SCRIPT}" "$@" \
     > "${OUT}/stdout" 2> "${OUT}/stderr" || rc=$?
 
+  return "${rc}"
+}
+
+# 가짜 터미널 안에서 돌린다. $1 은 재시도 물음마다 차례로 넣을 글자 (Enter = \r, Ctrl-C = \x03), 나머지는 auth-refresh 인자
+# AUTH_PROMPT 를 주면 재시도 물음 대신 그 글이 나올 때 넣는다
+runAuthTty() {
+  local rc=0
+  AUTH_KEYS="${1}" AUTH_PROMPT="${AUTH_PROMPT:-건너뛰기: }" AUTH_HOME="${HOME_DIR}" AUTH_PATH="${TEST_PATH}" AUTH_SITE="${PYTHON_SITE}" \
+    python3 - "${SCRIPT}" "${@:2}" > "${OUT}/stdout" 2> "${OUT}/stderr" <<'PY' || rc=$?
+import os, pty, select, sys, time
+
+keys = os.environ['AUTH_KEYS'].encode().decode('unicode_escape').encode()
+env = {'HOME': os.environ['AUTH_HOME'], 'PATH': os.environ['AUTH_PATH'], 'PYTHONPATH': os.environ['AUTH_SITE']}
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe('zsh', ['zsh', '-f', '-c', 'source "$0"; auth-refresh "$@"', *sys.argv[1:]], env)
+prompt, seen, sent, deadline = os.environ['AUTH_PROMPT'].encode(), b'', 0, time.time() + 20
+while time.time() < deadline:
+    if not select.select([fd], [], [], 0.2)[0]:
+        continue
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    seen += data
+    while seen.count(prompt) > sent and sent < len(keys):
+        time.sleep(0.2)
+        os.write(fd, keys[sent:sent + 1])
+        if keys[sent:sent + 1] == b's':
+            os.write(fd, b'\r')
+        sent += 1
+else:
+    os.kill(pid, 9)
+sys.stdout.buffer.write(seen.replace(b'\r\n', b'\n'))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) & 255)
+PY
   return "${rc}"
 }
 
@@ -585,7 +636,7 @@ done
 # 장비에 깔린 진짜 mcp-secret-env 가 잡히지 않게, 필요한 도구만 모은 폴더와 시스템 폴더만 PATH 에 둔다
 NO_MCP_BIN="${ROOT}/no-mcp-bin"
 mkdir -p "${NO_MCP_BIN}"
-for tool in 1p-warmup aws argocd gom curl open; do
+for tool in 1p-warmup aws argocd gom curl nc open; do
   ln -s "${BIN}/${tool}" "${NO_MCP_BIN}/${tool}"
 done
 for tool in zsh jq python3; do
@@ -629,6 +680,74 @@ for args in "aws" "aws argocd gom mcp browser" "-f aws"; do
   assertTrue "${args}: 1Password 를 건드리지 않음" bash -c '! grep -q "mcp-secret-env\|1p-warmup" "$0"' "${CALLS}"
   assertTrue "${args}: 1Password 줄 없음" bash -c '! grep -q "1Password" "$0"' "${OUT}/stdout"
 done
+
+#--------------------------------------------------------------------------
+# 10. ArgoCD 서버에 닿지 않음 (VPN 끊김) — 안내하고 재시도를 묻는다
+#--------------------------------------------------------------------------
+echo "10. ArgoCD 서버 접속"
+argocdLogin="argocd login https://argo-a.example.invalid --sso"
+unreachableLine="ArgoCD 로그인 (https://argo-a.example.invalid): 실패 (서버에 닿지 않음"
+
+resetWorld
+useExpiredTokens
+echo 9 > "${HOME_DIR}/.nc-fail"
+rc=0
+runAuth argocd gom || rc=$?
+assertEq "터미널 아님: exit 1" 1 "${rc}"
+assertEq "터미널 아님: 묻지 않고 argocd 없이 다음 단계로" "$(printf 'gom auth whoami\ngom init')" "$(cat "${CALLS}")"
+assertTrue "터미널 아님: VPN 안내" fileContains "${OUT}/stderr" "VPN 이 끊겼을 수 있습니다"
+assertTrue "터미널 아님: 실패 줄" fileContains "${OUT}/stdout" "${unreachableLine}"
+assertEq "접속 확인: 주소에서 호스트와 포트를 읽음" "-z -G 2 argo-a.example.invalid 443" "$(cat "${HOME_DIR}/nc.args")"
+
+resetWorld
+useExpiredTokens
+echo 2 > "${HOME_DIR}/.nc-fail"
+rc=0
+runAuthTty '\r\r' argocd || rc=$?
+assertEq "Enter 두 번 뒤 연결됨: 성공" 0 "${rc}"
+assertEq "Enter 두 번 뒤 연결됨: argocd 로그인" "${argocdLogin}" "$(cat "${CALLS}")"
+assertEq "Enter 두 번 뒤 연결됨: 두 번 물음" 2 "$(grep -c "Enter = 다시 시도" "${OUT}/stdout")"
+
+for key in 's' '\x03'; do
+  resetWorld
+  useExpiredTokens
+  echo 9 > "${HOME_DIR}/.nc-fail"
+  rc=0
+  runAuthTty "${key}" argocd gom || rc=$?
+  assertEq "건너뛰기 (${key}): exit 1" 1 "${rc}"
+  assertEq "건너뛰기 (${key}): argocd 없이 다음 단계로" "$(printf 'gom auth whoami\ngom init')" "$(cat "${CALLS}")"
+  assertTrue "건너뛰기 (${key}): 실패 줄" fileContains "${OUT}/stdout" "${unreachableLine}"
+done
+
+resetWorld
+useExpiredTokens
+touch "${HOME_DIR}/.nc-hang"
+rc=0
+SECONDS=0
+runAuth argocd || rc=$?
+elapsed="${SECONDS}"
+assertEq "응답 없음: exit 1" 1 "${rc}"
+assertTrue "응답 없음: 5초쯤에 끊음 (${elapsed}초)" test "${elapsed}" -ge 4 -a "${elapsed}" -le 8
+assertTrue "응답 없음: 확인 중 안내" fileContains "${OUT}/stderr" "접속 확인 중"
+
+resetWorld
+useExpiredTokens
+touch "${HOME_DIR}/.nc-hang"
+rc=0
+SECONDS=0
+AUTH_PROMPT="최대 5초)" runAuthTty '\x03' argocd gom || rc=$?
+elapsed="${SECONDS}"
+assertEq "확인 중 Ctrl-C: exit 1" 1 "${rc}"
+assertEq "확인 중 Ctrl-C: argocd 없이 다음 단계로" "$(printf 'gom auth whoami\ngom init')" "$(cat "${CALLS}")"
+assertTrue "확인 중 Ctrl-C: 바로 멈춤 (${elapsed}초)" test "${elapsed}" -le 3
+
+resetWorld
+useValidTokens
+echo 9 > "${HOME_DIR}/.nc-fail"
+rc=0
+runAuth argocd || rc=$?
+assertEq "토큰 유효: 닿지 않아도 성공" 0 "${rc}"
+assertTrue "토큰 유효: 접속 확인 안 함" test ! -e "${HOME_DIR}/nc.args"
 
 echo
 echo "통과 ${passCount} · 실패 ${failCount}"

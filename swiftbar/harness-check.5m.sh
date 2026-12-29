@@ -193,7 +193,7 @@ fi
 echo "---"
 
 if (( UNREAD > 0 )); then
-    echo "새 지적 ${UNREAD}건"
+    echo "새 지적 ${UNREAD}건 | color=#1d1d1f,#f5f5f7"   # 색을 주지 않으면 누를 수 없는 줄이라 흐려서 읽히지 않는다 (밝은 화면, 어두운 화면)
 else
     echo "새 지적 없음"
 fi
@@ -221,7 +221,8 @@ else
     echo "지금 점검하기 (약 3분, \$3~6) | bash=${CHECKER} param1=--force terminal=false refresh=true"
 fi
 
-echo "주기: ${PERIOD}일"
+# 동작이 없는 줄은 SwiftBar 가 메뉴를 고쳐 그릴 때 누를 수 없게 만들어 하위 메뉴가 열리지 않는다
+echo "주기: ${PERIOD}일 | refresh=true"
 CHOICES=(7 14 30 90)
 
 # 명령으로 정한 다른 주기도 체크로 보인다

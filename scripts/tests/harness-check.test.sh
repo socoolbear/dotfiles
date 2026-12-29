@@ -1060,13 +1060,13 @@ testPlugin() {
   assertTrue "사용자 지정 주기: 체크" menuHas "--21일 | ${item} param1=--enable param2=--every param3=21 terminal=false refresh=true checked=true"
   echo "008" > "${ENABLED}"
   runPlugin "${TUESDAY}"
-  assertTrue "깨진 주기: 30일로" menuHas "주기: 30일"
+  assertTrue "깨진 주기: 30일로" menuHas "주기: 30일 | refresh=true"
   echo 30 > "${ENABLED}"
 
   printf 'a|b|c\nd|e|f\n' > "${STATE}/unread"
   runPlugin "${TUESDAY}"
   assertEq "새 지적: 수" "2 | sfimage=checklist" "$(menuTitle)"
-  assertTrue "새 지적: 건수 줄" menuHas "새 지적 2건"
+  assertTrue "새 지적: 건수 줄" menuHas "새 지적 2건 | color=#1d1d1f,#f5f5f7"
 
   mkdir "${STATE}/lock"
   echo "$$" > "${STATE}/lock/pid"

@@ -112,7 +112,7 @@ mise trust ~/.dotfiles/mise/config.toml
   - 장비 점검 메일: 주 1회 장비 점검 (launchd, 월요일 14:00) 은 `machine.sh` · `doctor.sh --device-only` · 설치된 `harness-rebuild analyze` 진단을 돌리고, 결과를 `claude -p` 로 claude.ai 의 Gmail 커넥터를 써서 `git config user.email` 에게 보냅니다 (analyze 결과는 진단 데이터로만 보고서에 넣고 메일 트리거 아님). 장비마다 Claude Code 로그인 (claude.ai 계정) 과 claude.ai 설정의 Gmail 커넥터 연결이 필요하고, 확인은 `dotfiles-machine-check --test-mail` (시험 메일 한 통). 없으면 메일 대신 다음 점검에 "메일 발송 실패" 가 뜹니다. 점검 보고서는 `~/.local/state/dotfiles-machine-check/{report.json,report.md,last-run}` (디렉토리 700 · 파일 600) 에 남습니다. 스크립트 시험은 `make test` (`scripts/tests/*.test.sh`, CI `check.yml` 도 실행)
   - 예약 작업 (Homebrew 예약 갱신 · 장비 점검 · 자동 갱신 · 하네스 점검) 은 `make sync` 가 그 장비의 홈 경로로 plist 를 만들어 겁니다 (따로 할 일 없음). 시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램 에 작업 이름으로 뜨고, 처음 걸 때 macOS 가 "백그라운드 항목 추가됨" 알림을 띄울 수 있습니다
   - 자동 갱신 (launchd 매일 11:00): `make sync` 가 등록하고, 없는 것 (claude · SwiftBar) 은 건너뜁니다. 메뉴 막대 표시는 SwiftBar 가 있어야 보이고 (`make sleepguard` 가 플러그인 폴더를 지정), 없으면 주 1회 장비 점검 메일로만 알립니다. 등록 직후 `make auto-update` 로 한 번 돌려 `make auto-update-log` 로 확인합니다
-  - 하네스 점검 (launchd 평일 15:30): 등록은 모든 장비에 되지만 기본은 꺼짐이라 아무 일도 하지 않습니다. **한 대에서만** `harness-check --enable` 이나 메뉴 막대의 「이 장비에서 켜기」 로 켭니다 (30일마다. 다른 주기는 `--every <일수>`, 7~90일). 켜면 상태와 주기 · 지금 점검하기가 업데이트와 같은 메뉴 막대 항목에 뜹니다 (SwiftBar 가 있을 때. 꺼져 있으면 「꺼짐」 과 켜기만). 장비를 바꿀 때는 옛 장비에서 `harness-check --disable` (메뉴의 「이 장비에서 끄기」) 을 먼저 합니다 (`docs/architecture.md` 「하네스 점검」)
+  - 하네스 점검 (launchd 평일 15:30): 등록은 모든 장비에 되지만 기본은 꺼짐이라 아무 일도 하지 않습니다. **한 대에서만** `harness-check --enable` 이나 메뉴 막대의 「더 보기」 → 「이 장비에서 점검 켜기」 로 켭니다 (30일마다. 다른 주기는 `--every <일수>`, 7~90일). 켜면 상태와 주기 · 지금 점검하기가 업데이트와 같은 메뉴 막대 항목에 뜹니다 (SwiftBar 가 있을 때. 꺼져 있으면 켜기만). 장비를 바꿀 때는 옛 장비에서 `harness-check --disable` (메뉴의 「이 장비에서 점검 끄기」) 을 먼저 합니다 (`docs/architecture.md` 「하네스 점검」)
   - 브라우저 MCP 는 aside: aside 앱 (dotfiles 밖) 을 먼저 설치하고 `aside` 명령이 PATH 에 잡히는지 (`command -v aside`) 확인한 뒤 `claude mcp add -s user aside -- aside mcp`
 - **ngrok**: `ngrok config add-authtoken <token>` 으로 인증 (`~/.config/ngrok/ngrok.yml` 생성). 토큰은 [dashboard.ngrok.com](https://dashboard.ngrok.com/get-started/your-authtoken) 에서 확인
 - **BetterDisplay**: 첫 실행 시 화면 녹화 권한 요청 승인 (시스템 설정 → 개인정보 보호 및 보안 → 화면 녹화). Pro 라이선스 키 있으면 메뉴바 아이콘 → Settings → License 에서 입력
@@ -173,7 +173,7 @@ plugin 관리는 `/plugin` 명령어로 일원화 — 변경사항은 committed 
 
 ### 잠자기 방지 (sleepguard)
 
-뚜껑을 닫아도 (clamshell) 맥이 잠들지 않게 하는 메뉴바 토글입니다. SwiftBar 플러그인으로 동작합니다.
+뚜껑을 닫아도 (clamshell) 맥이 잠들지 않게 하는 메뉴바 토글입니다. SwiftBar 플러그인 `swiftbar/sleepguard.5s.sh` 로 동작하고, 자동 갱신 · 하네스 점검도 같은 항목에 보입니다 ([메뉴의 모양](architecture.md#자동-갱신-launchd--메뉴-막대)). 켜져 있으면 주황색 커피잔, 꺼져 있으면 회색 달이고, 오른쪽 아래의 작은 배지는 자동 갱신 · 점검의 것입니다.
 
 ```shell
 make brew-apps     # SwiftBar 설치 (cask "swiftbar")
@@ -185,7 +185,7 @@ make sleepguard    # sudoers 룰 등록 + SwiftBar 플러그인 폴더 지정 (�
 
 > `make sleepguard` 는 비밀번호를 묻기 때문에 `fresh` / `sync` 에 포함되지 않습니다. 새 장비에서 1 회만 실행하세요.
 
-메뉴바 아이콘에서 **1시간 / 4시간 / 무제한** 중 골라 켭니다. `SleepDisabled` 는 재부팅해도 유지되므로, 켠 채 잊고 배터리 상태로 가방에 넣으면 발열·방전 위험이 있습니다. 그래서 시간을 지정해 켜면 플러그인의 5 초 폴링이 만료를 확인해 스스로 해제합니다.
+메뉴바 아이콘의 「켜기」 에서 **1시간 / 4시간 / 무제한** 중 골라 켭니다. `SleepDisabled` 는 재부팅해도 유지되므로, 켠 채 잊고 배터리 상태로 가방에 넣으면 발열·방전 위험이 있습니다. 그래서 시간을 지정해 켜면 플러그인의 5 초 폴링이 만료를 확인해 스스로 해제합니다.
 
 수동 원복과 룰 제거:
 
@@ -196,7 +196,7 @@ sudo rm /etc/sudoers.d/pmset-sleep  # NOPASSWD 룰 제거 (make clean 은 건드
 
 SwiftBar 첫 실행 시 플러그인 폴더를 물으면 `~/.swiftbar-plugins` 를 지정하세요 (`make sleepguard` 가 `defaults` 로도 지정하지만, 앱이 먼저 뜬 경우 재시작이 필요합니다).
 
-SwiftBar 메뉴의 "Disable Plugin" 으로 끈 항목 (잠자기 방지 · 업데이트와 하네스 점검) 은 메뉴 막대에서 사라져 다시 켤 메뉴가 없습니다. 되살리려면 `defaults delete com.ameba.SwiftBar DisabledPlugins && killall SwiftBar; open -a SwiftBar` (끈 항목 전부 되살림). 새로 추가한 플러그인이 안 보일 때도 SwiftBar 를 다시 켜면 읽습니다.
+SwiftBar 메뉴의 "Disable Plugin" 으로 끄면 항목이 메뉴 막대에서 사라져 다시 켤 메뉴가 없고, **시간을 정해 켠 잠자기 방지도 저절로 풀리지 않습니다**. 되살리려면 `defaults delete com.ameba.SwiftBar DisabledPlugins && killall SwiftBar; open -a SwiftBar` (끈 항목 전부 되살림). 새로 추가한 플러그인이 안 보일 때도 SwiftBar 를 다시 켜면 읽습니다.
 
 ## 선택 사항
 

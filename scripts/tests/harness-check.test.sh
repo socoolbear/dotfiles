@@ -919,13 +919,13 @@ assertTrue "SwiftBar 가 없음: 다시 그리지 않음" test ! -e "${FAKE_DIR}
 sleep 1   # 앞 시험의 점검이 아이콘을 돌리던 반복이 마저 끝나게 한다
 touch "${FAKE_DIR}/swiftbar-running"
 enableCheck
-assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(cat "${FAKE_DIR}/open-args")"
+assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=sleepguard unlocked" "$(cat "${FAKE_DIR}/open-args")"
 rm "${FAKE_DIR}/open-args"
 writeFinding "${SKILL_PATH}"
 runCheck "${TUESDAY}"
 sleep 1   # 아이콘을 돌리는 반복이 마저 끝나게 한다
-assertEq "점검: 시작하면 잠근 채 첫 그림부터 돌림" "-g swiftbar://refreshplugin?name=dotfiles&FRAME=0 locked" "$(head -n 1 "${FAKE_DIR}/open-args")"
-assertEq "점검: 잠금을 푼 뒤 그림 번호 없이 다시 그려 도는 표시를 거둠" "-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(tail -n 1 "${FAKE_DIR}/open-args")"
+assertEq "점검: 시작하면 잠근 채 첫 그림부터 돌림" "-g swiftbar://refreshplugin?name=sleepguard&FRAME=0 locked" "$(head -n 1 "${FAKE_DIR}/open-args")"
+assertEq "점검: 잠금을 푼 뒤 그림 번호 없이 다시 그려 도는 표시를 거둠" "-g swiftbar://refreshplugin?name=sleepguard unlocked" "$(tail -n 1 "${FAKE_DIR}/open-args")"
 assertEq "새 지적: 안 본 것 1건" "모순 해결|alpha|${SKILL_PATH}" "$(cat "${STATE}/unread")"
 assertEq "안 본 지적 파일 600" 600 "$(fileMode "${STATE}/unread")"
 runCheck "${WEDNESDAY}" --force
@@ -938,7 +938,7 @@ runCheck "${WEDNESDAY}" --open || rc=$?
 assertEq "열기 실패: exit 1, 안 본 것 그대로" "1 1" "${rc} $(grep -c . "${STATE}/unread")"
 rm "${FAKE_DIR}/open-fails" "${FAKE_DIR}/open-args"
 runCheck "${WEDNESDAY}" --open
-assertEq "열기: 텍스트로 연 뒤 다시 그림" "-t ${STATE}/report.md unlocked|-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(paste -sd '|' "${FAKE_DIR}/open-args")"
+assertEq "열기: 텍스트로 연 뒤 다시 그림" "-t ${STATE}/report.md unlocked|-g swiftbar://refreshplugin?name=sleepguard unlocked" "$(paste -sd '|' "${FAKE_DIR}/open-args")"
 assertTrue "열기: 안 본 표시를 지움" test ! -e "${STATE}/unread"
 runCheck "${WEDNESDAY}" --force
 assertTrue "본 지적: 다시 점검해도 안 본 것이 되지 않음" test ! -e "${STATE}/unread"
@@ -1039,13 +1039,19 @@ runMachine
 assertEq "둘 다 있음: 조용히" "" "$(cat "${OUT}/machine")"
 
 #--------------------------------------------------------------------------
-# 11. 메뉴 막대의 하네스 점검 부분 (업데이트와 합친 모양은 dotfiles-menu.test.sh) — macOS 의 date 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
+# 11. 메뉴 막대의 하네스 점검 부분 (잠자기 방지 · 업데이트와 합친 모양은 dotfiles-menu.test.sh) — macOS 의 date 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
 #--------------------------------------------------------------------------
 echo "11. 메뉴 막대의 하네스 점검 부분"
 
-# 인자: 지금 (epoch)
+GRAY="color=#6e6e73,#a1a1a6"
+RED="color=#d70015,#ff6b62"
+. "${REPO}/swiftbar/.menu-icons.sh"   # OFF_* — 제목의 그림
+
+# 인자: 지금 (epoch). 잠자기 방지는 꺼진 것으로 둔다 — 이 장비의 상태를 읽지 않는다
 runPlugin() {
-  env -i HOME="${HOME_DIR}" TZ=UTC DOTFILES_MENU_NOW="${1}" /bin/bash "${REPO}/swiftbar/dotfiles.5m.sh" > "${OUT}/menu" 2>"${OUT}/menu-stderr"
+  printf '#!/bin/sh\n' > "${HOME_DIR}/.local/bin/sleepguard"
+  chmod +x "${HOME_DIR}/.local/bin/sleepguard"
+  env -i HOME="${HOME_DIR}" TZ=UTC DOTFILES_MENU_NOW="${1}" SLEEPGUARD_PMSET=/usr/bin/true /bin/bash "${REPO}/swiftbar/sleepguard.5s.sh" > "${OUT}/menu" 2>"${OUT}/menu-stderr"
 }
 
 menuTitle() {
@@ -1071,7 +1077,7 @@ assertNext() {
   now="$(epochOf "${2}")"
   echo "${3}" > "${ENABLED}"
   runPlugin "${now}"
-  assertTrue "다음 (${1}): ${4}" fileContains "${OUT}/menu" "다음: ${4}쯤"
+  assertTrue "다음 (${1}): ${4}" fileContains "${OUT}/menu" "다음 ${4}쯤"
   assertEq "다음 (${1}): 보조 스크립트와 같음" "${4}" "$(TZ=UTC python3 -I "${SCRIPTS}/harness-check.py" next-date "${STATE}" "${now}" "${3}")"
 }
 
@@ -1080,50 +1086,51 @@ testPlugin() {
 
   resetWorld
   runPlugin "${TUESDAY}"
-  assertEq "꺼짐: 출력 없음" "" "$(cat "${OUT}/menu" "${OUT}/menu-stderr")"
+  assertEq "꺼짐: 더 보기에 켜기만" "--이 장비에서 점검 켜기 | ${item} param1=--enable terminal=false refresh=true" "$(grep '점검' "${OUT}/menu")"
+  assertEq "꺼짐: 오류 없음" "" "$(cat "${OUT}/menu-stderr")"
   assertTrue "꺼짐: 상태 폴더를 만들지 않음" test ! -e "${STATE}"
 
   enableCheck
   runPlugin "${TUESDAY}"
-  assertEq "켠 직후: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "켠 직후: 점검한 적 없음" menuHas "아직 점검한 적 없음 · 다음: 12월 29일쯤 | color=gray"
-  assertTrue "켠 직후: 보고서는 누를 수 없음" menuHas "보고서 열기 (아직 없음) | color=gray"
+  assertEq "켠 직후: 아이콘만" "| image=${OFF_ICON}" "$(menuTitle)"
+  assertTrue "켠 직후: 점검한 적 없음" menuHas "--아직 점검한 적 없음 · 다음 12월 29일쯤 | ${GRAY}"
+  assertTrue "켠 직후: 보고서 줄 없음" menuLacks "보고서"
 
   writeStamp last-success '2026-12-29 13:45'
   touch "${STATE}/report.md"
   runPlugin "${TUESDAY}"
-  assertEq "평소: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "평소: 새 지적 없음" menuHas "새 지적 없음 | color=#1d1d1f,#f5f5f7"
-  assertTrue "평소: 마지막과 다음" menuHas "마지막 점검: 12월 29일 13:45 · 다음: 1월 28일쯤 | color=gray"
+  assertEq "평소: 아이콘만" "| image=${OFF_ICON}" "$(menuTitle)"
+  assertTrue "평소: 새 지적 없음" menuHas "하네스 점검: 새 지적 없음 | ${GRAY}"
+  assertTrue "평소: 마지막과 다음" menuHas "--마지막 점검 12월 29일 · 다음 1월 28일쯤 | ${GRAY}"
   assertTrue "평소: 보고서 열기" menuHas "보고서 열기 | ${item} param1=--open terminal=false refresh=true"
-  assertTrue "평소: 지금 점검하기" menuHas "지금 점검하기 (약 3분, \$3~6) | ${item} param1=--force terminal=false refresh=true"
-  assertTrue "평소: 지금 주기에 체크" menuHas "--30일 | ${item} param1=--enable param2=--every param3=30 terminal=false refresh=true checked=true"
+  assertTrue "평소: 지금 점검하기" menuHas "--지금 점검하기 (약 3분, \$3~6) | ${item} param1=--force terminal=false refresh=true"
+  assertTrue "평소: 지금 주기에 체크" menuHas "----30일 | ${item} param1=--enable param2=--every param3=30 terminal=false refresh=true checked=true"
   assertEq "평소: 체크는 하나" 1 "$(grep -c 'checked=true' "${OUT}/menu")"
-  assertEq "평소: 고를 주기" "--7일 --14일 --30일 --90일" "$(grep -- '^--[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
-  assertTrue "평소: 로그 열기" menuHas "로그 열기 | bash=/usr/bin/open param1=-t param2=${LOG} terminal=false"
-  assertTrue "평소: 끄기" menuHas "이 장비에서 끄기 | ${item} param1=--disable terminal=false refresh=true"
-  assertTrue "평소: 주황 없음" menuLacks orange
+  assertEq "평소: 고를 주기" "----7일 ----14일 ----30일 ----90일" "$(grep -- '^----[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
+  assertTrue "평소: 로그 열기" menuHas "--점검 로그 열기 | bash=/usr/bin/open param1=-t param2=${LOG} terminal=false"
+  assertTrue "평소: 끄기" menuHas "--이 장비에서 점검 끄기 | ${item} param1=--disable terminal=false refresh=true"
+  assertTrue "평소: 빨간 줄 없음" menuLacks "${RED}"
 
   echo 21 > "${ENABLED}"
   runPlugin "${TUESDAY}"
-  assertEq "사용자 지정 주기: 맨 위에 체크로" "--21일 --7일 --14일 --30일 --90일" "$(grep -- '^--[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
-  assertTrue "사용자 지정 주기: 체크" menuHas "--21일 | ${item} param1=--enable param2=--every param3=21 terminal=false refresh=true checked=true"
+  assertEq "사용자 지정 주기: 맨 위에 체크로" "----21일 ----7일 ----14일 ----30일 ----90일" "$(grep -- '^----[0-9]' "${OUT}/menu" | cut -d ' ' -f 1 | paste -sd ' ' -)"
+  assertTrue "사용자 지정 주기: 체크" menuHas "----21일 | ${item} param1=--enable param2=--every param3=21 terminal=false refresh=true checked=true"
   echo "008" > "${ENABLED}"
   runPlugin "${TUESDAY}"
-  assertTrue "깨진 주기: 30일로" menuHas "주기: 30일 | refresh=true"
+  assertTrue "깨진 주기: 30일로" menuHas "--점검 주기: 30일 | refresh=true"
   echo 30 > "${ENABLED}"
 
   printf 'a|b|c\nd|e|f\n' > "${STATE}/unread"
   runPlugin "${TUESDAY}"
-  assertEq "새 지적: 수" ":checklist: 2" "$(menuTitle)"
-  assertTrue "새 지적: 건수 줄" menuHas "새 지적 2건 | color=#1d1d1f,#f5f5f7"
+  assertEq "새 지적: 수" "| image=${OFF_COUNT_ICONS[1]}" "$(menuTitle)"
+  assertTrue "새 지적: 건수 줄" menuHas "하네스 점검: 새 지적 2건 | ${GRAY}"
 
   mkdir "${STATE}/lock"
   echo "$$" > "${STATE}/lock/pid"
   epochOf '2026-12-29 15:28' > "${STATE}/lock/started"
   runPlugin "${TUESDAY}"
-  assertEq "도는 중: 진행 표시" "점검 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
-  assertTrue "도는 중: 누를 수 없음" menuHas "점검 중… (15:28 시작) | color=gray"
+  assertEq "도는 중: 진행 표시" "| image=${OFF_ARROW_ICONS[0]}" "$(menuTitle)"
+  assertTrue "도는 중: 시작 시각" menuHas "하네스 점검 중… (15:28 시작) | ${GRAY}"
   assertTrue "도는 중: 지금 점검하기가 없음" menuLacks "지금 점검하기"
   epochOf '2026-12-29 13:29' > "${STATE}/lock/started"
   runPlugin "${TUESDAY}"
@@ -1138,30 +1145,30 @@ testPlugin() {
   writeStamp failures '2026-12-29 15:20' 2
   echo "2026-12-29 15:20 이유" > "${STATE}/mail-failed"
   runPlugin "${TUESDAY}"
-  assertEq "로그인 실패: 주황과 수" ":checklist: 2 | sfcolor=orange" "$(menuTitle)"
-  assertTrue "로그인 실패: 이유" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
-  assertTrue "로그인 실패: 할 일" menuHas "터미널에서 claude 를 열어 /login 으로 다시 로그인합니다. | color=gray"
-  assertTrue "로그인 실패: 때와 횟수" menuHas "오늘 15:20, 2번째 실패 | color=gray"
-  assertTrue "메일 실패" menuHas "메일을 보내지 못함 (다음 평일에 다시 보냄) | color=orange"
+  assertEq "로그인 실패: 안 본 지적보다 문제 배지가 먼저" "| image=${OFF_PROBLEM_ICON}" "$(menuTitle)"
+  assertTrue "로그인 실패: 이유" menuHas "하네스 점검: Claude 로그인이 풀렸거나 거절됨 | ${RED} refresh=true"
+  assertTrue "로그인 실패: 할 일" menuHas "--터미널에서 claude 를 열어 /login 으로 다시 로그인합니다. | ${GRAY}"
+  assertTrue "로그인 실패: 때와 횟수" menuHas "--오늘 15:20, 2번째 실패 | ${GRAY}"
+  assertTrue "메일 실패" menuHas "하네스 점검: 메일을 보내지 못함 | ${RED} refresh=true"
   rm "${STATE}/mail-failed" "${STATE}/unread"
   runPlugin "${TUESDAY}"
-  assertEq "실패: 안 본 지적이 없으면 주황 아이콘만" ":checklist: | sfcolor=orange" "$(menuTitle)"
+  assertEq "실패: 안 본 지적이 없어도 문제 배지" "| image=${OFF_PROBLEM_ICON}" "$(menuTitle)"
   runPlugin "$(epochOf '2026-12-30 15:21')"
-  assertEq "하루 지난 실패: 주기 안이면 띄우지 않음" ":checklist:" "$(menuTitle)"
+  assertEq "하루 지난 실패: 주기 안이면 띄우지 않음" "| image=${OFF_ICON}" "$(menuTitle)"
   runPlugin "$(epochOf '2027-01-28 09:00')"
-  assertTrue "하루 지난 실패: 점검할 때가 됐으면 띄움" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
+  assertTrue "하루 지난 실패: 점검할 때가 됐으면 띄움" menuHas "하네스 점검: Claude 로그인이 풀렸거나 거절됨 | ${RED} refresh=true"
 
   rm "${STATE}/last-success"
   writeStamp failures '2026-12-29 15:20' 3
   runPlugin "${WEDNESDAY}"
-  assertTrue "세 번 실패: 쉬는 날" menuHas "12월 29일 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
+  assertTrue "세 번 실패: 쉬는 날" menuHas "--12월 29일 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | ${GRAY}"
 
   writeStamp skipped-busy '2026-12-29 15:29'
   runPlugin "${TUESDAY}"
-  assertTrue "시작하지 못함: 이유" menuHas "다른 예약 작업이 도는 중이라 시작하지 못함 | color=orange"
-  assertTrue "시작하지 못함: 할 일" menuHas "잠시 뒤 「지금 점검하기」 를 다시 누릅니다. | color=gray"
-  assertTrue "시작하지 못함: 실패 이유는 그대로" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
-  assertTrue "시작하지 못함: 쉬는 날도 그대로" menuHas "오늘 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | color=gray"
+  assertTrue "시작하지 못함: 이유" menuHas "하네스 점검: 다른 예약 작업이 도는 중이라 시작하지 못함 | ${RED} refresh=true"
+  assertTrue "시작하지 못함: 할 일" menuHas "--잠시 뒤 「지금 점검하기」 를 다시 누릅니다. | ${GRAY}"
+  assertTrue "시작하지 못함: 실패 이유는 그대로" menuHas "하네스 점검: Claude 로그인이 풀렸거나 거절됨 | ${RED} refresh=true"
+  assertTrue "시작하지 못함: 쉬는 날도 그대로" menuHas "--오늘 15:20, 3번째 실패 · 쉬는 중 (1월 28일부터 다시) | ${GRAY}"
   runPlugin "$(epochOf '2026-12-29 16:29')"
   assertTrue "시작하지 못함: 한 시간이 지나면 치움" menuLacks "시작하지 못함"
   rm "${STATE}/skipped-busy"
@@ -1169,14 +1176,14 @@ testPlugin() {
   for reason in "네트워크에 닿지 않음" "python3 명령 없음"; do
     writeLastFailure '2026-12-29 15:20' "${reason}" "할 일"
     runPlugin "${TUESDAY}"
-    assertTrue "${reason}: 이유" menuHas "${reason} | color=orange"
-    assertTrue "${reason}: 횟수와 쉬는 날은 적지 않음" menuHas "오늘 15:20 | color=gray"
+    assertTrue "${reason}: 이유" menuHas "하네스 점검: ${reason} | ${RED} refresh=true"
+    assertTrue "${reason}: 횟수와 쉬는 날은 적지 않음" menuHas "--오늘 15:20 | ${GRAY}"
   done
 
   printf '%s\t이유 | bash=/x\r param1=y\t할 일 | color=red\n둘째 줄 | bash=/x\n' "${TUESDAY}" > "${STATE}/last-failure"
   runPlugin "${TUESDAY}"
-  assertTrue "| 와 줄바꿈이 든 이유: 설정으로 읽히지 않음" menuHas "이유 · bash=/x  param1=y | color=orange"
-  assertTrue "| 가 든 할 일" menuHas "할 일 · color=red | color=gray"
+  assertTrue "| 와 줄바꿈이 든 이유: 설정으로 읽히지 않음" menuHas "하네스 점검: 이유 · bash=/x  param1=y | ${RED} refresh=true"
+  assertTrue "| 가 든 할 일" menuHas "--할 일 · color=red | ${GRAY}"
   assertTrue "둘째 줄은 넣지 않음" menuLacks "둘째 줄"
 
   # 숫자 자리가 깨진 파일은 없는 것으로 본다
@@ -1185,8 +1192,8 @@ testPlugin() {
   echo "099" > "${STATE}/last-success"
   echo "어제" > "${STATE}/enabled-at"
   runPlugin "${TUESDAY}"
-  assertEq "깨진 숫자: 평소 모양" ":checklist:" "$(menuTitle)"
-  assertTrue "깨진 숫자: 점검한 적 없음으로" menuHas "아직 점검한 적 없음 · 다음: 12월 29일쯤 | color=gray"
+  assertEq "깨진 숫자: 평소 모양" "| image=${OFF_ICON}" "$(menuTitle)"
+  assertTrue "깨진 숫자: 점검한 적 없음으로" menuHas "--아직 점검한 적 없음 · 다음 12월 29일쯤 | ${GRAY}"
   assertEq "깨진 숫자: 오류 없음" "" "$(cat "${OUT}/menu-stderr")"
   assertTrue "깨진 숫자: 글을 실행하지 않음" test ! -e "${ROOT}/hacked"
   rm "${STATE}/last-failure" "${STATE}/failures"
@@ -1198,7 +1205,7 @@ testPlugin() {
   assertTrue "40일: 아직 오래되지 않음" menuLacks "끝난 점검 없음"
   writeStamp enabled-at '2026-11-18 15:30'
   runPlugin "${TUESDAY}"
-  assertTrue "41일: 오래됨" menuHas "41일째 끝난 점검 없음 | color=orange"
+  assertTrue "41일: 오래됨" menuHas "하네스 점검: 41일째 끝난 점검 없음 | ${RED} refresh=true"
 
   assertNext "지남" '2026-12-29 15:30' 30 "12월 29일"
   assertNext "지났고 15:30 뒤" '2026-12-29 15:31' 30 "12월 30일"

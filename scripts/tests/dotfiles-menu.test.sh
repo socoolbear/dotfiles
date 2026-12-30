@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 메뉴 막대 플러그인 (swiftbar/dotfiles.5m.sh) 시험 — 격리 HOME 의 상태 파일로 업데이트 부분과 합친 모양을 확인한다.
+# 메뉴 막대 플러그인 (swiftbar/sleepguard.5s.sh) 시험 — 격리 HOME 의 상태 파일로 잠자기 방지 · 업데이트 부분과 합친 모양을 확인한다.
 # 하네스 점검 부분의 줄 · 날짜 셈은 harness-check.test.sh 가 본다. SwiftBar · launchctl · 갱신 스크립트는 부르지 않는다.
+# 잠자기 방지는 진짜 scripts/sleepguard-toggle.sh 를 가짜 pmset · sudo 로 돌린다 — 이 장비의 잠자기 설정은 읽지도 바꾸지도 않는다.
 # 모두 통과하면 0, 하나라도 어긋나면 1. 사용: bash scripts/tests/dotfiles-menu.test.sh
 set -euo pipefail
 
@@ -19,7 +20,18 @@ CHECKER="${HOME_DIR}/.local/bin/harness-check"
 
 NOW=1798558200   # 2026-12-29 15:30 UTC
 DAY=86400
-TEXT_COLOR="color=#1d1d1f,#f5f5f7"
+GRAY="color=#6e6e73,#a1a1a6"
+RED="color=#d70015,#ff6b62"
+
+SLEEPGUARD="${HOME_DIR}/.local/bin/sleepguard"
+SLEEP_STATE="${HOME_DIR}/.local/state/sleepguard"
+FAKE_BIN="${ROOT}/bin"
+SLEEP_DISABLED="${ROOT}/sleep-disabled"   # 가짜 pmset 의 SleepDisabled 값
+UPDATE_BUTTON="지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
+CHECK_BUTTON="새 버전 확인 | bash=${UPDATER} param1=--check terminal=false refresh=true"
+
+# 배지마다의 그림 (ON_* · OFF_*) — 메뉴가 읽는 것과 같은 파일
+. "${REPO}/swiftbar/.menu-icons.sh"
 
 passCount=0
 failCount=0
@@ -81,7 +93,30 @@ lineAfter() {
 
 # 인자: 환경 변수... (FRAME=3 처럼)
 runMenu() {
-  env -i HOME="${HOME_DIR}" TZ=UTC DOTFILES_MENU_NOW="${NOW}" "$@" /bin/bash "${REPO}/swiftbar/dotfiles.5m.sh" > "${MENU}" 2>"${MENU_ERRORS}"
+  env -i HOME="${HOME_DIR}" TZ=UTC DOTFILES_MENU_NOW="${NOW}" SLEEPGUARD_PMSET="${FAKE_BIN}/pmset" "$@" \
+    /bin/bash "${REPO}/swiftbar/sleepguard.5s.sh" > "${MENU}" 2>"${MENU_ERRORS}"
+}
+
+# 인자: 시험 이름, 배지 (none · new · problem · count1~10 · arrow0~3). 잠자기 방지가 켜짐인지는 가짜 pmset 의 값으로 안다
+assertTitle() {
+  local mark=OFF icon
+
+  [[ "$(cat "${SLEEP_DISABLED}")" != "1" ]] || mark=ON
+
+  case "${2}" in
+    none) icon="${mark}_ICON" ;;
+    new) icon="${mark}_NEW_ICON" ;;
+    problem) icon="${mark}_PROBLEM_ICON" ;;
+    count*) icon="${mark}_COUNT_ICONS[$(( ${2#count} - 1 ))]" ;;
+    arrow*) icon="${mark}_ARROW_ICONS[${2#arrow}]" ;;
+  esac
+
+  assertEq "${1}" "| image=${!icon}" "$(menuTitle)"
+}
+
+# 첫 단계 메뉴의 문구만 (구분선 · 하위 메뉴 · 설정은 뺌) 한 줄로
+firstLevel() {
+  tail -n +2 "${MENU}" | grep -v '^--' | sed 's/ | .*//' | paste -sd '/' -
 }
 
 # 인자: 대상, 상태, 상세, 시작 epoch, 메뉴 줄
@@ -119,9 +154,20 @@ resetWorld() {
   rm -rf "${HOME_DIR}"
   mkdir -p "$(dirname "${UPDATER}")" "${UPDATE_STATE}" "$(dirname "${UPDATE_LOG}")" "${CHECK_STATE}" "$(dirname "${ENABLED}")"
   printf '#!/bin/sh\ntouch "%s/called"\n' "${ROOT}" > "${UPDATER}"
-  chmod +x "${UPDATER}"
+  cp "${REPO}/scripts/sleepguard-toggle.sh" "${SLEEPGUARD}"
+  echo 0 > "${SLEEP_DISABLED}"
+  chmod +x "${UPDATER}" "${SLEEPGUARD}"
   writeNormalStatus
   writeNoneAvailable
+}
+
+# pmset 은 값 파일을 읽고 쓰고, sudo 는 -n 을 빼고 그대로 부른다
+installFakes() {
+  mkdir -p "${FAKE_BIN}"
+  printf '#!/bin/sh\n[ "$2" != disablesleep ] || { echo "$3" > "%s"; exit 0; }\necho " SleepDisabled\t\t$(cat "%s")"\n' \
+    "${SLEEP_DISABLED}" "${SLEEP_DISABLED}" > "${FAKE_BIN}/pmset"
+  printf '#!/bin/sh\nshift\nexec "$@"\n' > "${FAKE_BIN}/sudo"
+  chmod +x "${FAKE_BIN}/pmset" "${FAKE_BIN}/sudo"
 }
 
 # 점검 명령도 불리면 흔적을 남기는 가짜다
@@ -139,55 +185,54 @@ testNormal() {
   echo "1. 정상 · 꺼진 장비 · 없는 것"
   resetWorld
   runMenu
-  assertEq "정상: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "정상: 부분 제목" menuHas "업데이트 | size=11 ${TEXT_COLOR}"
-  assertTrue "정상: dotfiles" menuHas "dotfiles: 최신 | ${TEXT_COLOR}"
-  assertTrue "정상: 플러그인" menuHas "플러그인: 최신 | ${TEXT_COLOR}"
-  assertTrue "정상: 마지막 확인" menuHas "마지막 확인: 12월 29일 15:00 | color=gray"
-  assertTrue "정상: 마지막 갱신" menuHas "마지막 갱신: 12월 29일 11:30 | color=gray"
-  assertTrue "정상: 지금 업데이트" menuHas "지금 업데이트 (새 것 없음) | bash=${UPDATER} terminal=false refresh=true"
-  assertTrue "정상: 로그 열기" menuHas "로그 열기 | bash=/usr/bin/open param1=-t param2=${UPDATE_LOG} terminal=false"
-  assertTrue "정상: 주황 없음" menuLacks orange
+  assertTitle "정상: 배지 없음" none
+  assertEq "정상: 첫 단계" "잠자기 방지: 꺼짐/켜기/업데이트: 최신/새 버전 확인/더 보기" "$(firstLevel)"
+  assertTrue "정상: 상태 줄은 회색" menuHas "업데이트: 최신 | ${GRAY}"
+  assertTrue "정상: 새 버전 확인" menuHas "${CHECK_BUTTON}"
+  assertEq "정상: 더 보기의 첫 줄" "--dotfiles: 최신 | ${GRAY}" "$(lineAfter "더 보기 | refresh=true")"
+  assertTrue "정상: 시각" menuHas "--확인 15:00 · 업데이트 11:30 | ${GRAY}"
+  assertEq "정상: 더 보기의 지금 업데이트는 로그 위에" "--업데이트 로그 열기 | bash=/usr/bin/open param1=-t param2=${UPDATE_LOG} terminal=false" "$(lineAfter "--${UPDATE_BUTTON}")"
+  assertTrue "정상: 빨간 줄 없음" menuLacks "${RED}"
   assertTrue "점검 명령 없음: 점검 부분 없음" menuLacks "점검"
-  assertEq "점검 명령 없음: 구분선 하나" 1 "$(grep -cx -- '---' "${MENU}")"
+  assertEq "정상: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
 
   enableCheck
   runMenu
-  assertEq "둘 다 정상: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertEq "둘 다 정상: 부분 사이의 구분선" "하네스 점검 | size=11 ${TEXT_COLOR}" "$(grep -x -A 1 -- '---' "${MENU}" | tail -n 1)"
-  assertEq "둘 다 정상: 구분선 둘" 2 "$(grep -cx -- '---' "${MENU}")"
+  assertTitle "점검도 켜짐: 배지 없음" none
+  assertEq "점검도 켜짐: 첫 단계" "잠자기 방지: 꺼짐/켜기/업데이트: 최신/새 버전 확인/하네스 점검: 새 지적 없음/더 보기" "$(firstLevel)"
+  assertEq "점검도 켜짐: 더 보기의 두 부분 사이에 구분선" 1 "$(grep -cx -- '-----' "${MENU}")"
+  touch "${CHECK_STATE}/report.md"
+  runMenu
+  assertEq "보고서 있음: 상태 줄 바로 아래" "보고서 열기 | bash=${CHECKER} param1=--open terminal=false refresh=true" "$(lineAfter "하네스 점검: 새 지적 없음 | ${GRAY}")"
 
   rm "${UPDATER}"
   runMenu
   assertTrue "갱신 스크립트 없음: 업데이트 부분 없음" menuLacks "업데이트"
-  assertTrue "갱신 스크립트 없음: 점검 부분은 보임" menuHas "하네스 점검 | size=11 ${TEXT_COLOR}"
+  assertEq "갱신 스크립트 없음: 나머지" "잠자기 방지: 꺼짐/켜기/하네스 점검: 새 지적 없음/보고서 열기/더 보기" "$(firstLevel)"
 
   rm "${ENABLED}"
   runMenu
-  assertEq "둘 다 없음: 출력 없음" "" "$(cat "${MENU}" "${MENU_ERRORS}")"
+  assertEq "업데이트 · 점검 없음: 잠자기 방지만" "잠자기 방지: 꺼짐/켜기" "$(firstLevel)"
+  assertEq "업데이트 · 점검 없음: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
 
   resetWorld
   rm "${UPDATE_STATE}/status" "${UPDATE_STATE}/available"
   runMenu
-  assertEq "상태 파일 없음: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "상태 파일 없음: 말함" menuHas "마지막 갱신: 아직 없음 | color=gray"
-  assertTrue "상태 파일 없음: 확인한 적도 없음" menuHas "마지막 확인: 아직 없음 | color=gray"
-  assertTrue "상태 파일 없음: 지금 업데이트" menuHas "지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
+  assertTitle "상태 파일 없음: 배지 없음" none
+  assertTrue "상태 파일 없음: 확인 못함" menuHas "업데이트: 확인 못함 | ${GRAY}"
+  assertTrue "상태 파일 없음: 시각" menuHas "--확인 아직 없음 · 업데이트 아직 없음 | ${GRAY}"
   assertEq "상태 파일 없음: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
 }
 
 testDisabledCheck() {
-  local section
-
-  section="$(printf '%s\n' "---" "하네스 점검 | size=11 ${TEXT_COLOR}" "꺼짐 | color=gray" \
-    "이 장비에서 켜기 | bash=${CHECKER} param1=--enable terminal=false refresh=true")"
+  local button="--이 장비에서 점검 켜기 | bash=${CHECKER} param1=--enable terminal=false refresh=true"
 
   echo "1-1. 꺼진 하네스 점검"
   resetWorld
   installChecker
   runMenu
-  assertEq "꺼짐: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertEq "꺼짐: 업데이트 뒤에 제목 · 꺼짐 · 켜기만" "${section}" "$(sed '1,/^로그 열기 /d' "${MENU}")"
+  assertEq "꺼짐: 첫 단계에는 없음" "잠자기 방지: 꺼짐/켜기/업데이트: 최신/새 버전 확인/더 보기" "$(firstLevel)"
+  assertEq "꺼짐: 더 보기 끝에 켜기만" "${button}" "$(sed '1,/^-----$/d' "${MENU}")"
   assertEq "꺼짐: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
   cp "${MENU}" "${MENU}.clean"
 
@@ -205,30 +250,136 @@ testDisabledCheck() {
 
   echo 30 > "${ENABLED}"
   runMenu
-  assertEq "같은 상태 파일로 켜짐: 도는 중" "점검 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
-  assertTrue "켜짐: 끄기" menuHas "이 장비에서 끄기 | bash=${CHECKER} param1=--disable terminal=false refresh=true"
-  assertTrue "켜짐: 켜기 없음" menuLacks "이 장비에서 켜기"
-  assertTrue "켜짐: 꺼짐 없음" menuLacks "꺼짐"
+  assertTitle "같은 상태 파일로 켜짐: 도는 중이 문제보다 먼저" arrow0
+  assertTrue "켜짐: 끄기" menuHas "--이 장비에서 점검 끄기 | bash=${CHECKER} param1=--disable terminal=false refresh=true"
+  assertTrue "켜짐: 켜기 없음" menuLacks "점검 켜기"
 
   rm "${ENABLED}"
-  chmod -x "${CHECKER}"
-  runMenu
-  assertEq "꺼짐 + 실행할 수 없는 점검 명령: 아이콘만" ":checklist:" "$(menuTitle)"
-  assertTrue "꺼짐 + 실행할 수 없는 점검 명령: 점검 부분 없음" menuLacks "점검"
-
-  chmod +x "${CHECKER}"
   rm "${UPDATER}"
   runMenu
-  assertEq "꺼짐 + 업데이트 부분 없음: 출력 없음" "" "$(cat "${MENU}" "${MENU_ERRORS}")"
+  assertEq "꺼짐 + 업데이트 부분 없음: 더 보기에 켜기만" "${button}" "$(lineAfter "더 보기 | refresh=true")"
+  chmod -x "${CHECKER}"
+  runMenu
+  assertTrue "꺼짐 + 실행할 수 없는 점검 명령: 점검 부분 없음" menuLacks "점검"
+}
+
+testSleepguard() {
+  local item="bash=${SLEEPGUARD}"
+  local state frame
+
+  echo "1-2. 잠자기 방지"
+  resetWorld
+  runMenu
+  assertEq "꺼짐: 켜기의 하위 메뉴" "--1시간 | ${item} param1=on param2=60 terminal=false refresh=true" "$(lineAfter "켜기 | refresh=true")"
+  assertTrue "꺼짐: 4시간" menuHas "--4시간 | ${item} param1=on param2=240 terminal=false refresh=true"
+  assertTrue "꺼짐: 무제한" menuHas "--무제한 | ${item} param1=on terminal=false refresh=true"
+
+  echo 1 > "${SLEEP_DISABLED}"
+  runMenu
+  assertTitle "무제한: 커피잔" none
+  assertEq "무제한: 바로 아래 끄기" "끄기 | ${item} param1=off terminal=false refresh=true" "$(lineAfter "잠자기 방지: 켜짐 (무제한) | ${GRAY}")"
+  assertTrue "무제한: 켜기 없음" menuLacks "켜기"
+
+  mkdir -p "${SLEEP_STATE}"
+  echo "$(( $(date +%s) + 7230 ))" > "${SLEEP_STATE}/expires-at"
+  runMenu PATH="${FAKE_BIN}:/usr/bin:/bin"
+  assertTrue "시간 정함: 남은 시간" menuHas "잠자기 방지: 켜짐 (2시간 0분 남음) | ${GRAY}"
+  assertEq "시간 정함: 아직 켜져 있음" 1 "$(cat "${SLEEP_DISABLED}")"
+
+  echo "1-3. 만료 해제 (tick)"
+  # 플러그인이 PATH 를 스스로 정하므로 만료 해제의 가짜 sudo 는 sleepguard 앞에 끼워 넣는다
+  printf '#!/bin/bash\necho "$1" >> "%s/ticks"\nPATH="%s:${PATH}" exec /bin/bash "%s" "$@"\n' \
+    "${ROOT}" "${FAKE_BIN}" "${REPO}/scripts/sleepguard-toggle.sh" > "${SLEEPGUARD}"
+  echo "$(( $(date +%s) - 1 ))" > "${SLEEP_STATE}/expires-at"
+  runMenu
+  assertEq "만료: 풀림" 0 "$(cat "${SLEEP_DISABLED}")"
+  assertTrue "만료: 예약을 지움" test ! -e "${SLEEP_STATE}/expires-at"
+  assertTitle "만료: 같은 실행에서 바로 달" none
+  assertTrue "만료: 메뉴도 꺼짐" menuHas "잠자기 방지: 꺼짐 | ${GRAY}"
+
+  for state in "업데이트 · 점검 없음" "깨진 상태 파일" "정상"; do
+    rm -f "${ROOT}/ticks"
+    resetWorldKeepingSleepguard
+
+    case "${state}" in
+      "업데이트 · 점검 없음") rm "${UPDATER}" ;;
+      "깨진 상태 파일") printf '\t\t|\n\x01' | tee "${UPDATE_STATE}/status" "${UPDATE_STATE}/marketplaces" > "${UPDATE_STATE}/available" ;;
+    esac
+
+    runMenu
+    assertEq "tick (${state}): 맨 먼저 불림" tick "$(head -n 1 "${ROOT}/ticks")"
+  done
+
+  rm "${ROOT}/ticks"
+
+  for frame in 0 1 2 3; do
+    runMenu FRAME="${frame}"
+  done
+
+  assertEq "tick (도는 중): 한 바퀴에 한 번" 1 "$(grep -cx tick "${ROOT}/ticks")"
+  rm "${ROOT}/ticks"
+  runMenu FRAME=x
+  assertEq "tick (깨진 FRAME): 불림" 1 "$(grep -cx tick "${ROOT}/ticks")"
+
+  echo "1-4. sleepguard 없음"
+  resetWorld
+  rm "${SLEEPGUARD}"
+  runMenu
+  assertTitle "sleepguard 없음: 문제 배지" problem
+  assertEq "sleepguard 없음: 할 일" "--make sync && make sleepguard | ${GRAY}" "$(lineAfter "잠자기 방지: sleepguard 미설치 | ${RED} refresh=true")"
+  assertTrue "sleepguard 없음: 업데이트 부분은 보임" menuHas "업데이트: 최신 | ${GRAY}"
+  assertEq "sleepguard 없음: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
+}
+
+# 부른 것을 적는 가짜 sleepguard 는 두고 나머지만 처음으로
+resetWorldKeepingSleepguard() {
+  cp "${SLEEPGUARD}" "${ROOT}/sleepguard"
+  resetWorld
+  cp "${ROOT}/sleepguard" "${SLEEPGUARD}"
+}
+
+# 켜짐 · 꺼짐마다 배지와 우선순위 (없음 → 새 버전 → 안 본 지적 → 문제 → 도는 중 순서로 쌓아 간다)
+testBadges() {
+  local disabled count
+
+  echo "1-5. 배지"
+  assertEq "그림: 건수 열 가지 · 흐르는 화살표 네 장면" "10 10 4 4" \
+    "${#ON_COUNT_ICONS[@]} ${#OFF_COUNT_ICONS[@]} ${#ON_ARROW_ICONS[@]} ${#OFF_ARROW_ICONS[@]}"
+  assertEq "그림: 모두 다름 (밝은 · 어두운 막대용까지)" 44 "$(grep -oE "iVBOR[A-Za-z0-9+/=]+" "${REPO}/swiftbar/.menu-icons.sh" | sort -u | grep -c .)"
+
+  for disabled in 0 1; do
+    resetWorld
+    echo "${disabled}" > "${SLEEP_DISABLED}"
+    runMenu
+    assertTitle "켜짐 ${disabled}: 없음" none
+    writeAvailable "$(( NOW - 60 ))" dotfiles=new plugins=none
+    runMenu
+    assertTitle "켜짐 ${disabled}: 새 버전" new
+    enableCheck
+
+    for count in 1 9 10 12; do
+      seq "${count}" > "${CHECK_STATE}/unread"
+      runMenu
+      assertTitle "켜짐 ${disabled}: 안 본 지적 ${count}건이 새 버전보다 먼저" "count$(( count < 10 ? count : 10 ))"
+    done
+
+    addStatus brewfile manual "Brewfile 이 바뀜" "${NOW}" "Brewfile: 새 패키지 설치 필요"
+    runMenu
+    assertTitle "켜짐 ${disabled}: 문제가 안 본 지적보다 먼저" problem
+    mkdir "${UPDATE_STATE}/lock"
+    echo "$$" > "${UPDATE_STATE}/lock/pid"
+    runMenu FRAME=1
+    assertTitle "켜짐 ${disabled}: 도는 중이 문제보다 먼저" arrow1
+  done
 }
 
 testProblems() {
-  echo "2. 업데이트 문제 · 안 본 지적 · 숫자 합"
+  echo "2. 업데이트 문제 · 안 본 지적"
   resetWorld
   enableCheck
   printf 'a\nb\n' > "${CHECK_STATE}/unread"
   runMenu
-  assertEq "안 본 지적만: 수, 주황 아님" ":checklist: 2" "$(menuTitle)"
+  assertTitle "안 본 지적만: 건수 배지" count2
 
   rm "${UPDATE_STATE}/status"
   addStatus dotfiles manual "미커밋 변경이 있어 받지 않음 — 직접 정리" "$(( NOW - DAY ))" "dotfiles: 미커밋 변경 있음"
@@ -239,24 +390,26 @@ testProblems() {
     "2026-12-29 11:00:01 dotfiles: fatal: unable to access 'https://example.invalid/': 닿지 | 못함" \
     "2026-12-29 11:00:02 dotfiles: manual — 상태 줄" > "${UPDATE_LOG}"
   runMenu
-  assertEq "둘 다: 문제 수 + 안 본 지적 수, 주황" ":checklist: 5 | sfcolor=orange" "$(menuTitle)"
-  assertTrue "문제: 하위 메뉴가 열리는 주황 줄" menuHas "dotfiles: 미커밋 변경 있음 | color=orange refresh=true"
-  assertTrue "문제: 상세의 앞" menuHas "--미커밋 변경이 있어 받지 않음 | ${TEXT_COLOR}"
-  assertTrue "문제: 상세의 할 일" menuHas "--직접 정리 | ${TEXT_COLOR}"
-  assertTrue "문제: 시작" menuHas "--시작: 12월 28일 15:30 | color=gray"
-  assertTrue "문제: 이번 실행의 오류" menuHas "--오류: 닿지 · 못함 | color=gray"
+  assertTitle "둘 다: 문제 배지" problem
+  assertEq "문제: 상태 줄 대신 문제마다 한 줄" \
+    "잠자기 방지: 꺼짐/켜기/dotfiles: 미커밋 변경 있음/플러그인: jq 명령 없음/Brewfile: 새 패키지 설치 필요/지금 업데이트/하네스 점검: 새 지적 2건/더 보기" "$(firstLevel)"
+  assertTrue "문제: 하위 메뉴가 열리는 빨간 줄" menuHas "dotfiles: 미커밋 변경 있음 | ${RED} refresh=true"
+  assertTrue "문제: 상세의 앞" menuHas "--미커밋 변경이 있어 받지 않음 | ${GRAY}"
+  assertTrue "문제: 상세의 할 일" menuHas "--직접 정리 | ${GRAY}"
+  assertTrue "문제: 시작" menuHas "--시작: 12월 28일 15:30 | ${GRAY}"
+  assertTrue "문제: 이번 실행의 오류" menuHas "--오류: 닿지 · 못함 | ${GRAY}"
   assertTrue "문제: 지난 실행의 오류는 없음" menuLacks "지난 실행"
-  assertTrue "시작 시각이 빈 줄: 상세가 밀리지 않음" menuHas "--jq 명령 없음 | ${TEXT_COLOR}"
+  assertTrue "시작 시각이 빈 줄: 상세가 밀리지 않음" menuHas "--jq 명령 없음 | ${GRAY}"
   assertEq "확인함은 Brewfile 에만" "--확인함 (표시 지우기) | bash=${UPDATER} param1=--dismiss param2=brewfile terminal=false refresh=true" "$(grep '확인함' "${MENU}")"
-
-  rm "${CHECK_STATE}/unread"
-  runMenu
-  assertEq "업데이트 문제만: 수와 주황" ":checklist: 3 | sfcolor=orange" "$(menuTitle)"
+  assertEq "문제: 지금 업데이트는 첫 단계에 하나만" "${UPDATE_BUTTON}" "$(grep '지금 업데이트' "${MENU}")"
 
   writeNormalStatus
+  rm "${CHECK_STATE}/unread"
   touch "${CHECK_STATE}/mail-failed"
   runMenu
-  assertEq "점검 문제만: 주황 아이콘" ":checklist: | sfcolor=orange" "$(menuTitle)"
+  assertTitle "점검 문제만: 문제 배지" problem
+  assertEq "점검 문제만: 상태 줄 대신" "--다음 평일에 다시 보냅니다. | ${GRAY}" "$(lineAfter "하네스 점검: 메일을 보내지 못함 | ${RED} refresh=true")"
+  assertTrue "점검 문제만: 상태 줄 없음" menuLacks "새 지적"
 
   echo "3. 받아오지 못함 · 오래된 실행"
   resetWorld
@@ -264,86 +417,83 @@ testProblems() {
   addStatus dotfiles unreachable "원격에서 받아오지 못함" "$(( NOW - DAY ))" "dotfiles: 원격에 닿지 못함"
   addLastRun "$(( NOW - 3 * DAY ))"
   runMenu
-  assertEq "24시간 · 3일까지: 문제 아님" ":checklist:" "$(menuTitle)"
-  assertTrue "24시간까지: 보통 줄" menuHas "dotfiles: 원격에 닿지 못함 | ${TEXT_COLOR}"
+  assertTitle "24시간 · 3일까지: 문제 아님" none
+  assertTrue "24시간까지: 더 보기에" menuHas "--dotfiles: 원격에 닿지 못함 | ${GRAY}"
 
   rm "${UPDATE_STATE}/status"
   addStatus dotfiles unreachable "원격에서 받아오지 못함" "$(( NOW - DAY - 1 ))" "dotfiles: 원격에 닿지 못함"
   addLastRun "$(( NOW - 4 * DAY ))"
   runMenu
-  assertEq "넘으면: 둘 다 문제" ":checklist: 2 | sfcolor=orange" "$(menuTitle)"
-  assertTrue "24시간 넘음: 주황" menuHas "dotfiles: 원격에 닿지 못함 (하루 넘게) | color=orange refresh=true"
-  assertTrue "3일 넘음: 주황" menuHas "자동 갱신: 4일째 돌지 않음 | color=orange"
+  assertTitle "넘으면: 둘 다 문제" problem
+  assertTrue "24시간 넘음: 빨간 줄" menuHas "dotfiles: 원격에 닿지 못함 (하루 넘게) | ${RED} refresh=true"
+  assertEq "3일 넘음: 빨간 줄과 할 일" "--「지금 업데이트」 를 누르거나 업데이트 로그를 봅니다. | ${GRAY}" "$(lineAfter "자동 업데이트: 4일째 돌지 않음 | ${RED} refresh=true")"
 }
 
 testMarketplaces() {
-  local plugins="플러그인: 최신 | ${TEXT_COLOR}"
-
   echo "4. 마켓플레이스"
   resetWorld
-  runMenu
-  assertEq "기록 없음: 그 줄만 빠짐" "마지막 확인: 12월 29일 15:00 | color=gray" "$(lineAfter "${plugins}")"
-
   printf 'first-market\tlatest\nsecond-market\tlatest\n' > "${UPDATE_STATE}/marketplaces"
   runMenu
-  assertEq "정상: 플러그인 바로 아래" "  first-market: 최신 | trim=false ${TEXT_COLOR}" "$(lineAfter "${plugins}")"
-  assertTrue "정상: 둘째" menuHas "  second-market: 최신 | trim=false ${TEXT_COLOR}"
+  assertEq "정상: dotfiles 바로 아래" "--first-market: 최신 | ${GRAY}" "$(lineAfter "--dotfiles: 최신 | ${GRAY}")"
+  assertEq "정상: 둘째" "--second-market: 최신 | ${GRAY}" "$(lineAfter "--first-market: 최신 | ${GRAY}")"
+  assertTrue "정상: 플러그인 줄은 마켓플레이스가 대신함" menuLacks "플러그인"
+
+  rm "${UPDATE_STATE}/marketplaces"
+  runMenu
+  assertTrue "업데이트 기록 없음: 확인 결과의 마켓플레이스" menuHas "--second-market: 최신 | ${GRAY}"
 
   printf 'first-market\tlatest\nsecond-market\tfailed\n' > "${UPDATE_STATE}/marketplaces"
   rm "${UPDATE_STATE}/status"
   addStatus plugins manual "갱신 실패: beta" "${NOW}" "플러그인: 갱신 실패 1개"
   addLastRun "$(( NOW - 3600 ))"
   runMenu
-  assertTrue "하나만 실패: 나머지는 최신" menuHas "  first-market: 최신 | trim=false ${TEXT_COLOR}"
-  assertTrue "하나만 실패: 실패 줄" menuHas "  second-market: 갱신 실패 | trim=false color=orange"
-  assertEq "하나만 실패: 문제는 플러그인 하나로 셈" ":checklist: 1 | sfcolor=orange" "$(menuTitle)"
+  assertTrue "하나만 실패: 나머지는 최신" menuHas "--first-market: 최신 | ${GRAY}"
+  assertTrue "하나만 실패: 실패 줄" menuHas "--second-market: 업데이트 실패 | ${GRAY}"
+  assertTitle "하나만 실패: 문제" problem
+  assertEq "하나만 실패: 빨간 줄은 플러그인 하나" 1 "$(grep -cF "${RED}" "${MENU}")"
+  assertEq "하나만 실패: 메뉴의 말로" "--업데이트 실패: beta | ${GRAY}" "$(lineAfter "플러그인: 업데이트 실패 1개 | ${RED} refresh=true")"
+  assertTrue "하나만 실패: 갱신이라고 하지 않음" menuLacks "갱신"
 }
 
-# 새 것이 없다고 말하는 곳이 없는지 — 대상 · 마켓플레이스 줄은 회색 "확인 못함", 단추는 이름만
-# 인자: 시험 이름
+# 새 버전이 없다고 말하는 곳이 없는지. 인자: 시험 이름
 assertUnconfirmed() {
-  assertTrue "${1}: dotfiles" menuHas "dotfiles: 확인 못함 | color=gray"
-  assertTrue "${1}: 플러그인" menuHas "플러그인: 확인 못함 | color=gray"
-  assertTrue "${1}: 마켓플레이스" menuHas "  first-market: 확인 못함 | trim=false color=gray"
-  assertTrue "${1}: 단추" menuHas "지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
+  assertTrue "${1}: 상태 줄" menuHas "업데이트: 확인 못함 | ${GRAY}"
+  assertTrue "${1}: 단추" menuHas "${CHECK_BUTTON}"
+  assertTrue "${1}: dotfiles" menuHas "--dotfiles: 확인 못함 | ${GRAY}"
+  assertTrue "${1}: 마켓플레이스" menuHas "--first-market: 확인 못함 | ${GRAY}"
   assertTrue "${1}: 최신이라고 하지 않음" menuLacks "최신"
 }
 
 testAvailable() {
-  echo "4-1. 새 업데이트"
+  echo "4-1. 새 버전"
   resetWorld
   printf 'first-market\tlatest\nsecond-market\tlatest\n' > "${UPDATE_STATE}/marketplaces"
   writeAvailable "$(( NOW - 60 ))" dotfiles=new plugins=new marketplace=first-market=none marketplace=second-market=new \
     plugin=second-market=beta plugin=second-market=gamma
   runMenu
-  assertEq "새 것: 아이콘에 화살표, 숫자 · 색은 그대로" ":checklist::arrow.down.circle.fill:" "$(menuTitle)"
-  assertTrue "새 것: 주황 없음" menuLacks orange
-  assertTrue "새 것: dotfiles" menuHas "dotfiles: 새 업데이트 있음 | ${TEXT_COLOR}"
-  assertEq "새 것: 플러그인 줄의 하위 메뉴" "--beta | ${TEXT_COLOR}" "$(lineAfter "플러그인: 새 업데이트 2개 | ${TEXT_COLOR} refresh=true")"
-  assertEq "새 것: 하위 메뉴의 둘째" "--gamma | ${TEXT_COLOR}" "$(lineAfter "--beta | ${TEXT_COLOR}")"
-  assertTrue "새 것: 그 마켓플레이스" menuHas "  second-market: 새 업데이트 2개 | trim=false ${TEXT_COLOR}"
-  assertTrue "새 것: 다른 마켓플레이스는 최신" menuHas "  first-market: 최신 | trim=false ${TEXT_COLOR}"
-  assertTrue "새 것: 단추" menuHas "지금 업데이트 (새 것 있음) | bash=${UPDATER} terminal=false refresh=true"
+  assertTitle "새 버전: 화살표 배지" new
+  assertEq "새 버전: dotfiles 는 1개로 셈" "${UPDATE_BUTTON}" "$(lineAfter "업데이트: 새 버전 3개 | ${GRAY}")"
+  assertTrue "새 버전: 확인 단추 없음" menuLacks "새 버전 확인"
+  assertEq "새 버전: 지금 업데이트는 하나만" 1 "$(grep -c '지금 업데이트' "${MENU}")"
+  assertTrue "새 버전: dotfiles" menuHas "--dotfiles: 새 버전 있음 | ${GRAY}"
+  assertTrue "새 버전: 다른 마켓플레이스는 최신" menuHas "--first-market: 최신 | ${GRAY}"
+  assertEq "새 버전: 그 마켓플레이스는 펼쳐지는 밝은 줄" "----beta | ${GRAY}" "$(lineAfter "--second-market: 새 버전 2개 | refresh=true")"
+  assertEq "새 버전: 하위 메뉴의 둘째" "----gamma | ${GRAY}" "$(lineAfter "----beta | ${GRAY}")"
 
   rm "${UPDATE_STATE}/status"
   addStatus dotfiles manual "미커밋 변경이 있어 받지 않음" "${NOW}" "dotfiles: 미커밋 변경 있음"
-  addStatus plugins manual "갱신 실패: beta" "${NOW}" "플러그인: 갱신 실패 1개"
   addLastRun "$(( NOW - 3600 ))"
-  printf 'first-market\tlatest\nsecond-market\tfailed\n' > "${UPDATE_STATE}/marketplaces"
   runMenu
-  assertEq "문제 + 새 것: 화살표 · 문제만 센 수 · 주황" ":checklist::arrow.down.circle.fill: 2 | sfcolor=orange" "$(menuTitle)"
-  assertTrue "문제 + 새 것: dotfiles 는 문제 줄" menuHas "dotfiles: 미커밋 변경 있음 | color=orange refresh=true"
-  assertTrue "문제 + 새 것: 새 것은 하위 메뉴에" menuHas "--새 업데이트 있음 | ${TEXT_COLOR}"
-  assertTrue "문제 + 새 것: 플러그인도 문제 줄" menuHas "플러그인: 갱신 실패 1개 | color=orange refresh=true"
-  assertTrue "문제 + 새 것: 마켓플레이스도 실패 줄" menuHas "  second-market: 갱신 실패 | trim=false color=orange"
-  assertTrue "문제 + 새 것: 단추" menuHas "지금 업데이트 (새 것 있음) | bash=${UPDATER} terminal=false refresh=true"
+  assertTitle "문제 + 새 버전: 문제 배지" problem
+  assertTrue "문제 + 새 버전: 상태 줄 없음" menuLacks "업데이트: 새 버전"
 
   resetWorld
   enableCheck
   printf 'a\nb\n' > "${CHECK_STATE}/unread"
   writeAvailable "$(( NOW - 60 ))" dotfiles=new plugins=unknown marketplace=first-market=unknown
   runMenu
-  assertEq "안 본 지적 + 한쪽만 새 것: 화살표와 수, 주황 아님" ":checklist::arrow.down.circle.fill: 2" "$(menuTitle)"
+  assertTitle "안 본 지적 + 한쪽만 새 버전: 건수 배지" count2
+  assertTrue "한쪽만 새 버전: 확인된 만큼" menuHas "업데이트: 새 버전 1개 | ${GRAY}"
 
   echo "4-2. 확인 못함 · 낡은 결과"
   resetWorld
@@ -351,28 +501,27 @@ testAvailable() {
   writeAvailable "$(( NOW - 60 ))" dotfiles=unknown plugins=unknown marketplace=first-market=unknown
   runMenu
   assertUnconfirmed "확인 못함"
-  assertTrue "확인 못함: 시각 줄" menuHas "마지막 확인: 12월 29일 15:29 (확인 못한 것 있음) | color=gray"
-  assertEq "확인 못함: 문제가 아님" ":checklist:" "$(menuTitle)"
+  assertTrue "확인 못함: 시각 줄" menuHas "--확인 15:29 (확인 못한 것 있음) · 업데이트 11:30 | ${GRAY}"
+  assertTitle "확인 못함: 문제가 아님" none
 
   writeAvailable "$(( NOW - 60 ))" dotfiles=none plugins=unknown marketplace=first-market=unknown
   runMenu
-  assertTrue "일부만 확인: 확인한 대상은 최신" menuHas "dotfiles: 최신 | ${TEXT_COLOR}"
-  assertTrue "일부만 확인: 단추" menuHas "지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
+  assertTrue "일부만 확인: 확인한 대상은 최신" menuHas "--dotfiles: 최신 | ${GRAY}"
+  assertTrue "일부만 확인: 전체는 확인 못함" menuHas "업데이트: 확인 못함 | ${GRAY}"
 
   rm "${UPDATE_STATE}/available"
   runMenu
   assertUnconfirmed "결과 없음"
-  assertTrue "결과 없음: 시각 줄" menuHas "마지막 확인: 아직 없음 | color=gray"
 
   writeAvailable "$(( NOW - 3 * 3600 ))" dotfiles=none plugins=none marketplace=first-market=none
   runMenu
-  assertTrue "3시간까지: 새 것 없음" menuHas "지금 업데이트 (새 것 없음) | bash=${UPDATER} terminal=false refresh=true"
+  assertTrue "3시간까지: 최신" menuHas "업데이트: 최신 | ${GRAY}"
 
   writeAvailable "$(( NOW - 3 * 3600 - 1 ))" dotfiles=new plugins=none marketplace=first-market=none
   runMenu
   assertUnconfirmed "3시간 넘음"
-  assertEq "3시간 넘음: 새 것이 있었어도 화살표 없음" ":checklist:" "$(menuTitle)"
-  assertTrue "3시간 넘음: 시각 줄" menuHas "마지막 확인: 12월 29일 12:29 (오래됨) | color=gray"
+  assertTitle "3시간 넘음: 새 버전이 있었어도 배지 없음" none
+  assertTrue "3시간 넘음: 시각 줄" menuHas "--확인 12:29 (오래됨) · 업데이트 11:30 | ${GRAY}"
 
   rm "${UPDATE_STATE}/status"
   addStatus dotfiles latest "최신" "${NOW}" "dotfiles: 최신"
@@ -380,7 +529,7 @@ testAvailable() {
   addLastRun "$(( NOW - 60 ))"
   writeAvailable "$(( NOW - 120 ))" dotfiles=new plugins=none marketplace=first-market=none
   runMenu
-  assertUnconfirmed "마지막 갱신보다 앞선 결과"
+  assertUnconfirmed "마지막 업데이트보다 앞선 결과"
 
   printf '깨진 파일\n' > "${UPDATE_STATE}/available"
   runMenu
@@ -389,40 +538,39 @@ testAvailable() {
 }
 
 testRunning() {
+  local frame
+
   echo "5. 도는 중"
   resetWorld
   enableCheck
-  addStatus brewfile manual "Brewfile 이 바뀜" "${NOW}" "Brewfile: 새 패키지 설치 필요"
   mkdir "${UPDATE_STATE}/lock"
   echo "$$" > "${UPDATE_STATE}/lock/pid"
   TZ=UTC touch -t 202612291528 "${UPDATE_STATE}/lock"
   runMenu
-  assertEq "업데이트: 프레임이 없으면 첫 그림" "갱신 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
-  assertTrue "업데이트: 시작 시각" menuHas "갱신 중… (15:28 시작 — 끝나면 이 메뉴가 바뀜) | color=gray"
+  assertTitle "업데이트: 프레임이 없으면 첫 그림" arrow0
+  assertEq "업데이트: 한 줄이고 단추 없음" "잠자기 방지: 꺼짐/켜기/업데이트 중… (15:28 시작)/하네스 점검: 새 지적 없음/더 보기" "$(firstLevel)"
   assertTrue "업데이트: 지금 업데이트가 없음" menuLacks "지금 업데이트"
   cp "${MENU}" "${MENU}.full"
-  runMenu FRAME=2
-  assertEq "FRAME: 그 그림" "갱신 중… | sfimage=circle.righthalf.filled" "$(menuTitle)"
-  assertEq "FRAME: 점검 부분까지 나머지는 같음" "$(tail -n +2 "${MENU}.full")" "$(tail -n +2 "${MENU}")"
-  assertTrue "FRAME: 점검 부분" menuHas "새 지적 없음 | ${TEXT_COLOR}"
+
+  for frame in 0 1 2 3 4; do
+    runMenu FRAME="${frame}"
+    assertTitle "FRAME ${frame}" "arrow$(( frame % 4 ))"
+    assertEq "FRAME ${frame}: 메뉴는 같음" "$(tail -n +2 "${MENU}.full")" "$(tail -n +2 "${MENU}")"
+  done
+
   runMenu FRAME=9
-  assertEq "깨진 FRAME: 첫 그림" "갱신 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
-  runMenu FRAME=5
-  assertEq "옛 판이 넘기는 FRAME (4~7): 이어서 돎" "갱신 중… | sfimage=circle.tophalf.filled" "$(menuTitle)"
+  assertTitle "깨진 FRAME: 첫 그림" arrow0
 
   mkdir "${CHECK_STATE}/lock"
   echo "$$" > "${CHECK_STATE}/lock/pid"
   echo "$(( NOW - 60 ))" > "${CHECK_STATE}/lock/started"
   runMenu
-  assertEq "둘 다 도는 중: 업데이트가 먼저" "갱신 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
-  assertTrue "둘 다 도는 중: 점검도 시작 시각" menuHas "점검 중… (15:29 시작) | color=gray"
+  assertTrue "둘 다 도는 중: 점검도 시작 시각" menuHas "하네스 점검 중… (15:29 시작) | ${GRAY}"
 
   bash -c 'echo $$' > "${UPDATE_STATE}/lock/pid"
-  runMenu
-  assertEq "죽은 업데이트 잠금: 점검만 도는 중" "점검 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
   runMenu FRAME=3
-  assertEq "점검: FRAME 도 같음" "점검 중… | sfimage=circle.bottomhalf.filled" "$(menuTitle)"
-  assertTrue "점검만 도는 중: 지금 업데이트는 누를 수 있음" menuHas "지금 업데이트 (새 것 없음) | bash=${UPDATER} terminal=false refresh=true"
+  assertTitle "점검만 도는 중: 같은 표시" arrow3
+  assertTrue "점검만 도는 중: 새 버전 확인은 누를 수 있음" menuHas "${CHECK_BUTTON}"
 }
 
 testText() {
@@ -432,23 +580,23 @@ testText() {
   resetWorld
   rm "${UPDATE_STATE}/status"
   addStatus dotfiles manual "${long}" "어제" "${long}"
-  addStatus plugins latest "최신" "${NOW}" $'이름 | bash=/x\r param1=y'
+  addStatus plugins normal "이름" "${NOW}" $'이름 | bash=/x\r param1=y'
   addLastRun "${NOW}"
   printf 'market | bash=/x\tlatest\n%s\tlatest\n' "${long}" > "${UPDATE_STATE}/marketplaces"
   printf 'checked\t%s\ndotfiles\tnone\nplugins\tnone\nmarketplace\tmarket | bash=/x\tnone\nmarketplace\t%s\tnone\n' "${NOW}" "${long}" \
     > "${UPDATE_STATE}/available"
   runMenu
-  assertTrue "긴 메뉴 줄: 40자" menuHas "${long:0:39}… | color=orange refresh=true"
-  assertTrue "긴 상세: 60자" menuHas "--${long:0:59}… | ${TEXT_COLOR}"
-  assertTrue "긴 마켓플레이스 이름: 40자" menuHas "  ${long:0:39}…: 최신 | trim=false ${TEXT_COLOR}"
-  assertTrue "| 와 제어 문자: 설정으로 읽히지 않음" menuHas "이름 · bash=/x  param1=y | ${TEXT_COLOR}"
-  assertTrue "마켓플레이스 이름의 |" menuHas "  market · bash=/x: 최신 | trim=false ${TEXT_COLOR}"
+  assertTrue "긴 메뉴 줄: 40자" menuHas "${long:0:39}… | ${RED} refresh=true"
+  assertTrue "긴 상세: 60자" menuHas "--${long:0:59}… | ${GRAY}"
+  assertTrue "긴 마켓플레이스 이름: 40자" menuHas "--${long:0:39}…: 최신 | ${GRAY}"
+  assertTrue "| 와 제어 문자: 설정으로 읽히지 않음" menuHas "--이름 · bash=/x  param1=y | ${GRAY}"
+  assertTrue "마켓플레이스 이름의 |" menuHas "--market · bash=/x: 최신 | ${GRAY}"
   assertTrue "깨진 시작 시각: 줄을 뺌" menuLacks "시작:"
   assertEq "깨진 값: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
 
   printf 'dotfiles\tmanual\t옛 판의 상세\t%s\n' "${NOW}" > "${UPDATE_STATE}/status"
   runMenu
-  assertTrue "메뉴 줄 칸이 없는 옛 상태: 대상과 상세" menuHas "dotfiles: 옛 판의 상세 | color=orange refresh=true"
+  assertTrue "메뉴 줄 칸이 없는 옛 상태: 대상과 상세" menuHas "dotfiles: 옛 판의 상세 | ${RED} refresh=true"
 }
 
 # 다시 그리기를 부르는 두 스크립트가 있는 플러그인을 가리키는지
@@ -459,16 +607,21 @@ testPluginName() {
 
   for script in dotfiles-auto-update harness-check; do
     name="$(sed -n 's/^readonly SWIFTBAR_PLUGIN="\(.*\)"$/\1/p' "${REPO}/scripts/${script}.sh")"
-    assertTrue "${script}: ${name}" test -x "${REPO}/swiftbar/${name}.5m.sh"
+    assertTrue "${script}: ${name}" test -x "${REPO}/swiftbar/${name}.5s.sh"
   done
+
+  assertEq "SwiftBar 가 플러그인으로 읽는 (보이는) 파일은 하나" "sleepguard.5s.sh" "$(ls "${REPO}/swiftbar")"
 }
 
 testPluginName
 
 # macOS 의 date · stat 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
 if /bin/date -r 0 -v+1d >/dev/null 2>&1; then
+  installFakes
   testNormal
   testDisabledCheck
+  testSleepguard
+  testBadges
   testProblems
   testMarketplaces
   testAvailable

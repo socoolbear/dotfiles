@@ -98,7 +98,7 @@ setupSwiftBar() {
     step "SwiftBar 플러그인 폴더 지정 (${PLUGIN_DIR})"
     defaults write "${SWIFTBAR_DOMAIN}" PluginDirectory -string "${PLUGIN_DIR}"
     defaults write "${SWIFTBAR_DOMAIN}" MakePluginExecutable -bool true
-    # 다시 그리기를 요청받을 때마다 항목을 흐리게 하지 않는다 — 자동 갱신이 0.5초마다 다시 그려 "갱신 중" 아이콘을 돌리는데 그때마다 깜빡인다
+    # 다시 그리기를 요청받을 때마다 항목을 흐리게 하지 않는다 — 자동 갱신 · 하네스 점검이 0.25초마다 다시 그려 진행 표시를 돌리는데 그때마다 깜빡인다
     defaults write "${SWIFTBAR_DOMAIN}" DimOnManualRefresh -bool false
     restartSwiftBar
 }

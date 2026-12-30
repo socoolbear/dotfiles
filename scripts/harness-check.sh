@@ -35,7 +35,7 @@
 #   last-changelog            CHANGELOG 를 마지막으로 읽은 시각. 첫 읽기부터 실패했으면 그때 보려던 범위의 시작 (다음에 며칠 치를 볼지 여기서 센다)
 #   pending-mail · mail-failed   보내지 못한 메일 · 이유 (다음 평일에 보내기만 다시 하고, 보내면 지운다)
 #   lock/ · work/             잠금 · 작업 폴더 (실행마다 비운다)
-# 메뉴 막대 (swiftbar/dotfiles.5m.sh) 의 하네스 점검 부분은 이 파일들만 읽는다. 켜짐 파일 ~/.config/dotfiles/harness-check 의 내용이 주기 (일수) 다.
+# 메뉴 막대 (swiftbar/sleepguard.5s.sh) 의 하네스 점검 부분은 이 파일들만 읽는다. 켜짐 파일 ~/.config/dotfiles/harness-check 의 내용이 주기 (일수) 다.
 #
 # 시험용 환경 변수 (앞에 HARNESS_CHECK_ 를 붙인다): NOW (epoch 초) · REPO_URL · CHANGELOG_URL · CLAUDE · PGREP · OPEN · READ_SECONDS
 
@@ -62,7 +62,7 @@ readonly DEFAULT_PERIOD=30
 readonly MIN_PERIOD=7
 readonly MAX_PERIOD=90
 readonly NO_PYTHON="python3 명령 없음"
-readonly SWIFTBAR_PLUGIN="dotfiles"
+readonly SWIFTBAR_PLUGIN="sleepguard"
 
 readonly REPO_URL="${HARNESS_CHECK_REPO_URL:-https://github.com/socoolbear/cc-marketplace}"
 readonly CHANGELOG_URL="${HARNESS_CHECK_CHANGELOG_URL:-https://github.com/anthropics/claude-code}"
@@ -151,8 +151,8 @@ helper() {
     python3 -I -X utf8 "${HELPER}" "$@"
 }
 
-# 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5분 주기에 맡긴다)
-# 인자: 프레임 (선택) — 도는 "점검 중" 아이콘의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
+# 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5초 주기에 맡긴다)
+# 인자: 프레임 (선택) — 흐르는 화살표의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
 # pgrep 에 -a 가 있어야 한다: 기본은 자기 조상을 빼고 찾아서, 메뉴로 SwiftBar 가 띄운 실행에서는 SwiftBar 를 못 찾는다
 refreshMenuBar() {
     local frame=${1:-}
@@ -162,7 +162,7 @@ refreshMenuBar() {
     "${OPEN_BIN}" -g "swiftbar://refreshplugin?name=${SWIFTBAR_PLUGIN}${frame:+&FRAME=${frame}}" >/dev/null 2>&1 || true
 }
 
-# 점검이 도는 동안 메뉴 막대의 "점검 중" 아이콘을 돌린다 (scripts/dotfiles-auto-update.sh 와 같은 방법 — 바꾸면 거기도 바꾼다).
+# 점검이 도는 동안 메뉴 막대의 화살표를 흐르게 한다 (scripts/dotfiles-auto-update.sh 와 같은 방법 — 바꾸면 거기도 바꾼다).
 # 도중에 자동 갱신이 시작되면 그쪽이 아이콘을 돌리므로 쉰다
 animateMenuBar() {
     local frame=0

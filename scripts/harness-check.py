@@ -202,7 +202,7 @@ def decide(state, now, period, force):
 
 
 def next_date(state, now, period):
-    """저절로 도는 다음 날짜. 메뉴 막대 (swiftbar/dotfiles.5m.sh) 는 python 을 부르지 않으므로 같은 셈을 따로 한다."""
+    """저절로 도는 다음 날짜. 메뉴 막대 (swiftbar/sleepguard.5s.sh) 는 python 을 부르지 않으므로 같은 셈을 따로 한다."""
     local = time.localtime(now)
     today = day_of(now)
     days = [today + datetime.timedelta(days=1 if (local.tm_hour, local.tm_min) > SCHEDULE else 0)]

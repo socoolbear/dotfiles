@@ -3,8 +3,8 @@
 # dotfiles · Claude 플러그인을 Claude 세션과 별개로 하루 1회 갱신하는 예약 작업
 # (launchd: com.socoolbear.dotfiles-auto-update).
 #
-# 안전할 때만 조용히 받고, 못 받았으면 상태 파일에 "직접 확인 필요" (manual) 로 적는다. 메뉴 막대 (swiftbar/dotfiles.5m.sh) 는
-# 그 파일의 짧은 메뉴 줄을 늘 보이고 문제만 주황색으로 알린다. 상세 (플러그인 이름 · 이유 · 할 일) 는 하위 메뉴 · 로그 · 메일에 둔다.
+# 안전할 때만 조용히 받고, 못 받았으면 상태 파일에 "직접 확인 필요" (manual) 로 적는다. 메뉴 막대 (swiftbar/sleepguard.5s.sh) 는
+# 그 파일의 짧은 메뉴 줄을 보이고 문제만 빨간색으로 알린다. 상세 (플러그인 이름 · 이유 · 할 일) 는 하위 메뉴 · 로그 · 메일에 둔다.
 #
 # 메일 — 확인할 것 (직접 확인 필요 · 실패 · 하루 넘게 받아오지 못함) 이 새로 생겼을 때만 한 통 (scripts/send-mail.sh, 장비 점검과 같은 것).
 # 같은 상태가 이어지는 동안은 다시 보내지 않고 (보낸 것은 notified 에 적어 둔다), 상세가 바뀌면 새로 생긴 것으로 본다.
@@ -37,7 +37,7 @@
 #
 # 새 업데이트 확인 (--check) — 받지 않고 원격에 새 것이 있는지만 보아 available 에 적는다 (launchd: com.socoolbear.dotfiles-update-check, 1시간마다).
 # 작업 트리 · 플러그인 · status · notified 를 바꾸지 않고, 메일을 보내지 않고, 잠금을 쓰지 않는다. 갱신이 도는 중이면 건너뛴다.
-# 갱신도 끝에서 같은 확인을 한 번 한다 (받은 것이 "새 것 있음" 으로 남지 않게). 새 것이 있는 것은 문제가 아니라 메뉴 막대의 색 · 숫자를 바꾸지 않고 아이콘에 화살표만 붙인다.
+# 갱신도 끝에서 같은 확인을 한 번 한다 (받은 것이 "새 것 있음" 으로 남지 않게). 새 것이 있는 것은 문제가 아니라 메뉴 막대에 화살표 배지만 붙인다.
 #
 # 사용:
 #   dotfiles-auto-update                  지금 갱신 (make auto-update · 메뉴 막대의 "지금 업데이트" 도 같다)
@@ -67,7 +67,7 @@ readonly LOG="${HOME}/Library/Logs/dotfiles-auto-update.log"
 readonly MAX_LOG_BYTES=$((1024 * 1024))
 readonly FETCH_TIMEOUT_SECONDS=60
 readonly CLAUDE_TIMEOUT_SECONDS=180
-readonly SWIFTBAR_PLUGIN="dotfiles"
+readonly SWIFTBAR_PLUGIN="sleepguard"
 # 실패 경로 시험용으로 바꿀 수 있다 (없는 명령 이름을 넣어 "명령 없음" 을 시험)
 readonly CLAUDE_BIN="${DOTFILES_AUTO_UPDATE_CLAUDE:-claude}"
 readonly REQUIRED_COMMANDS="${DOTFILES_AUTO_UPDATE_REQUIRE:-git make}"
@@ -1075,8 +1075,8 @@ sendTestMail() {
 
 #--------------------------------------------------------------------------
 
-# 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5분 주기에 맡긴다)
-# 인자: 프레임 (선택) — 도는 "갱신 중" 아이콘의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
+# 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5초 주기에 맡긴다)
+# 인자: 프레임 (선택) — 흐르는 화살표의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
 # pgrep 에 -a 가 있어야 한다: 기본은 자기 조상을 빼고 찾아서, 메뉴의 "지금 업데이트" 로 SwiftBar 가 띄운 실행에서는 SwiftBar 를 못 찾는다
 refreshMenuBar() {
     local frame=${1:-}
@@ -1086,7 +1086,7 @@ refreshMenuBar() {
     /usr/bin/open -g "swiftbar://refreshplugin?name=${SWIFTBAR_PLUGIN}${frame:+&FRAME=${frame}}" >/dev/null 2>&1 || true
 }
 
-# 이 실행이 도는 동안 메뉴 막대의 "갱신 중" 아이콘을 돌린다 — 0.25초마다 다음 프레임으로 다시 그리게 한다
+# 이 실행이 도는 동안 메뉴 막대의 화살표를 흐르게 한다 — 0.25초마다 다음 프레임으로 다시 그리게 한다
 # (exec 로 새 판을 불러도 pid 가 같아 계속 돈다. 실행이 끝나거나 강제로 죽으면 곧 멈추고, 한 번 더 그려 도는 표시를 거둔다)
 # scripts/harness-check.sh 에도 같은 것이 있다 — 바꾸면 거기도 바꾼다
 animateMenuBar() {

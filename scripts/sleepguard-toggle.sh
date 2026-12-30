@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-readonly PMSET=/usr/bin/pmset
+readonly PMSET="${SLEEPGUARD_PMSET:-/usr/bin/pmset}"   # 시험용으로 바꿀 수 있다
 readonly STATE_DIR="${HOME}/.local/state/sleepguard"
 readonly EXPIRES_AT="${STATE_DIR}/expires-at"
 

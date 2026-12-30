@@ -10,7 +10,7 @@
 | `tmux/` | Tmux 설정 (oh-my-tmux) | `~/.config/tmux/` | ✅ |
 | `ghostty/` | Ghostty 터미널 | `~/.config/ghostty/` | ✅ |
 | `karabiner/` | 키보드 리맵핑 | `~/.config/karabiner/` | ✅ |
-| `swiftbar/` | SwiftBar 메뉴바 플러그인 (잠자기 방지 토글, 자동 갱신과 하네스 점검의 상태와 메뉴 — 점검이 꺼진 장비에서는 켜기만) | `~/.swiftbar-plugins/` | ✅ |
+| `swiftbar/` | SwiftBar 메뉴바 플러그인 (잠자기 방지 토글 · 자동 갱신 · 하네스 점검을 한 항목으로 — 점검이 꺼진 장비에서는 켜기만) | `~/.swiftbar-plugins/` | ✅ |
 | `claude/` | Claude Code 글로벌 설정 | `~/.claude/` | ✅ (부분) |
 | `mise/` | mise 글로벌 도구 매니페스트 (node, go 등) | `~/.config/mise/config.toml` | ✅ |
 | `atuin/` | atuin 셸 기록 검색 설정 (기본값과 다른 것만) | `~/.config/atuin/config.toml` | ✅ |

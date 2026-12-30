@@ -20,7 +20,7 @@ make brew-scheduled-update     # Homebrew 예약 갱신을 지금 즉시 실행 
 make brew-scheduled-update-log # 예약 갱신 최근 로그 확인
 make machine-check     # 주 1회 장비 점검을 지금 즉시 실행 — machine.sh · doctor.sh --device-only · analyze 진단, 정해진 두 가지는 고치고 결과를 메일 (보고서: ~/.local/state/dotfiles-machine-check/)
 make machine-check-log # 장비 점검 최근 로그 확인
-make auto-update       # dotfiles · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음
+make auto-update       # dotfiles · 플러그인 자동 갱신 (launchd 매일 11:00) 을 지금 즉시 실행 — 안전할 때만 받음 (받지 않고 새 것이 있는지만: dotfiles-auto-update --check, launchd 1시간마다)
 make auto-update-log   # 자동 갱신 상태 (대상별 최신 / 받음 / 확인할 것과 상세) 와 최근 로그 확인
 make harness-check     # 하네스 점검 (launchd 평일 15:30, 켠 장비에서만 정한 주기마다) 을 지금 즉시 실행 — 켜기 · 끄기: harness-check --enable [--every 일수] · --disable
 make harness-check-log    # 하네스 점검 최근 로그 확인

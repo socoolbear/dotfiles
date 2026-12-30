@@ -35,8 +35,13 @@
 # 무인 실행에서 1Password SSH 에이전트의 승인 창이 뜨지 않도록 GitHub 의 SSH 원격 (git@github.com:) 은 HTTPS 로 바꿔 받는다
 # (받기만 하므로 공개 저장소면 인증이 필요 없다). 그래도 SSH 로 남는 원격 (다른 호스트 · ssh 설정의 별칭) 은 받지 않고 직접 확인 필요로 둔다.
 #
+# 새 업데이트 확인 (--check) — 받지 않고 원격에 새 것이 있는지만 보아 available 에 적는다 (launchd: com.socoolbear.dotfiles-update-check, 1시간마다).
+# 작업 트리 · 플러그인 · status · notified 를 바꾸지 않고, 메일을 보내지 않고, 잠금을 쓰지 않는다. 갱신이 도는 중이면 건너뛴다.
+# 갱신도 끝에서 같은 확인을 한 번 한다 (받은 것이 "새 것 있음" 으로 남지 않게). 새 것이 있는 것은 문제가 아니라 메뉴 막대의 색 · 숫자를 바꾸지 않고 아이콘에 화살표만 붙인다.
+#
 # 사용:
 #   dotfiles-auto-update                  지금 갱신 (make auto-update · 메뉴 막대의 "지금 업데이트" 도 같다)
+#   dotfiles-auto-update --check          새 업데이트가 있는지 확인만 한다
 #   dotfiles-auto-update --status         상태 파일을 사람이 읽기 좋게 출력
 #   dotfiles-auto-update --dismiss <대상>  "직접 확인 필요" 표시 하나를 지운다 (Brewfile 표시처럼 사람이 확인하고 넘길 것)
 #   dotfiles-auto-update --test-mail      지금 상태로 "(시험)" 메일 한 통 (갱신은 하지 않음, notified · 실패 표시는 건드리지 않음)
@@ -47,6 +52,10 @@ readonly STATE_DIR="${HOME}/.local/state/dotfiles-update"
 readonly STATUS="${STATE_DIR}/status"
 # 갱신한 마켓플레이스마다 "<이름>\t<latest · failed>" 한 줄. 메뉴 막대만 읽는다 (메일 · 장비 점검의 기준은 STATUS 의 plugins 줄)
 readonly MARKETPLACES="${STATE_DIR}/marketplaces"
+# 새 업데이트 확인의 결과 (꼴은 「새 업데이트 확인」). 메뉴 막대만 읽는다
+readonly AVAILABLE="${STATE_DIR}/available"
+# 갱신이 성공한 플러그인마다 "<플러그인@마켓플레이스>\t<그때 목록의 version 이나 커밋>" 한 줄
+readonly BASELINE="${STATE_DIR}/baseline"
 readonly LOCK="${STATE_DIR}/lock"
 readonly SYNC_PENDING="${STATE_DIR}/sync-pending"
 readonly NOTIFIED="${STATE_DIR}/notified"
@@ -638,6 +647,9 @@ updatePlugins() {
         log "plugins: 마켓플레이스 갱신 실패 — ${market}"
     done <<<"${markets}"
 
+    local enabled succeeded=""
+    enabled=$(listEnabledPlugins "${markets}" || true)
+
     local updated=() failed=() notInstalled=() plugin result exitCode outcome reason
     while IFS= read -r plugin; do
         [[ -n "${plugin}" ]] || continue
@@ -660,17 +672,19 @@ updatePlugins() {
             continue
         fi
 
+        succeeded+="${plugin}"$'\n'
         outcome=$(jq -r '.updateOutcome // empty' <<<"${result}" 2>/dev/null || true)
 
         if [[ "${outcome}" != "up_to_date" ]]; then
             updated+=("${plugin%@*}")
             log "plugins: ${plugin} — $(jq -r '.message // empty' <<<"${result}" 2>/dev/null || true)"
         fi
-    done < <(listEnabledPlugins "${markets}")
+    done <<<"${enabled}"
 
     restoreSettingsIfSame "${backup}"
     rm -f "${backup}"
     writeMarketplaces "${markets}" "${failedMarkets}"
+    (recordBaseline "${markets}" "${enabled}" "${succeeded}") || logCheck "기준값을 적지 못함"
 
     local summaries=() details=()
 
@@ -691,6 +705,269 @@ updatePlugins() {
     else
         setStatus plugins latest "최신"
     fi
+}
+
+#--------------------------------------------------------------------------
+# 새 업데이트 확인 — 받지 않고 원격에 새 것이 있는지만 본다 (--check 와 갱신의 끝). 결과는 AVAILABLE 에만 쓴다
+#   줄: checked <epoch> · dotfiles <상태> · plugins <상태> · marketplace <이름> <상태> · plugin <마켓플레이스> <새 것이 있는 플러그인>  (탭으로 나눔)
+#   상태: new (새 것 있음) · none (없음) · unknown (확인 못함 — 네트워크 실패 등. none 으로 적지 않는다)
+#   로그의 머리말은 "새 업데이트 확인: " 이다 — "<대상>: " 으로 쓰면 메뉴 막대가 갱신의 오류 문장으로 읽는다
+#--------------------------------------------------------------------------
+
+# 마켓플레이스 목록의 플러그인 한 항목에서 설치된 것과 견줄 칸과 값을 고른다: version → source.sha → (저장소 안 경로면) 마켓플레이스 커밋.
+# 커밋은 앞 12자로 견준다 — Claude Code 가 version 으로 쓰는 길이이고, 공식 마켓플레이스 폴더의 .gcs-sha 는 앞 12자만 실제 커밋과 같다
+# shellcheck disable=SC2016 # $head 는 jq 의 변수다
+readonly LISTED_VALUE_JQ='
+    def listedValue($head):
+        ((.source | objects | .sha) // "") as $sha
+        | if (.version // "") != "" then {field: "version", value: .version}
+          elif $sha != "" then {field: "gitCommitSha", value: $sha[0:12]}
+          elif (.source | type) == "string" and $head != "" then {field: "gitCommitSha", value: $head[0:12]}
+          else null end;'
+
+logCheck() {
+    log "새 업데이트 확인: $1"
+}
+
+# 다른 프로세스의 갱신이 도는 중인가 (잠금을 만들거나 지우지 않는다)
+isUpdateRunning() {
+    local holder
+    holder=$(cat "${LOCK}/pid" 2>/dev/null || true)
+
+    [[ -n "${holder}" && "${holder}" != "$$" ]] && kill -0 "${holder}" 2>/dev/null
+}
+
+lastRunLine() {
+    grep '^last_run' "${STATUS}" 2>/dev/null || true
+}
+
+# 인자: 이름 (로그용), 저장소 (git 을 부를 폴더), 원격 이름이나 주소, ref. 원격의 그 ref 커밋을 출력한다
+remoteSha() {
+    local label=$1
+    local repo=$2
+    local remote=$3
+    local ref=$4
+    local url output sha
+
+    url=$(git -C "${repo}" ls-remote --get-url "${remote}" 2>/dev/null || true)
+
+    if ! isUnattendedUrl "${url}"; then
+        logCheck "${label} — 무인으로 읽을 수 없는 원격"
+        return 1
+    fi
+
+    if ! output=$(runLimited "${FETCH_TIMEOUT_SECONDS}" git -C "${repo}" ls-remote "${remote}" "${ref}" 2>&1); then
+        logCheck "${label} — git ls-remote 실패: $(head -n 1 <<<"${output}" | cut -c1-200)"
+        return 1
+    fi
+
+    sha=$(awk -v ref="${ref}" '$2 == ref { print $1 }' <<<"${output}")
+
+    if [[ ! "${sha}" =~ ^[0-9a-f]{40,64}$ ]]; then
+        logCheck "${label} — 원격에서 ${ref} 를 찾지 못함"
+        return 1
+    fi
+
+    echo "${sha}"
+}
+
+# 인자: dotfiles. 원격 기본 브랜치의 커밋이 HEAD 에 이미 들어 있으면 none
+dotfilesAvailability() {
+    local dotfiles=$1
+    local branch sha
+
+    if ! branch=$(defaultBranch "${dotfiles}") || ! sha=$(remoteSha dotfiles "${dotfiles}" origin "refs/heads/${branch}"); then
+        echo unknown
+        return 0
+    fi
+
+    if git -C "${dotfiles}" merge-base --is-ancestor "${sha}" HEAD 2>/dev/null; then
+        echo none
+    else
+        echo new
+    fi
+}
+
+# 인자: 마켓플레이스 이름. 저장소 주소를 출력한다 (모르는 꼴 · ref 를 고정한 것은 빈 글)
+marketplaceUrl() {
+    jq -r --arg market "$1" '
+        .[$market].source
+        | if .ref then empty
+          elif .source == "github" then "https://github.com/\(.repo).git"
+          elif .source == "git" then .url
+          else empty end' "${HOME}/.claude/plugins/known_marketplaces.json"
+}
+
+# 인자: 마켓플레이스 이름, owner/repo, 커밋, 저장할 파일. 그 커밋의 플러그인 목록을 받는다
+fetchMarketplaceList() {
+    local market=$1
+    local code
+
+    if ! code=$("${CURL_BIN}" -sS --max-time "${GITHUB_API_TIMEOUT_SECONDS}" -o "$4" -w '%{http_code}' \
+        "https://raw.githubusercontent.com/$2/$3/.claude-plugin/marketplace.json" 2>>"${LOG}"); then
+        logCheck "${market} — 플러그인 목록에 닿지 못함"
+        return 1
+    fi
+
+    if [[ "${code}" != 200 ]]; then
+        logCheck "${market} — 플러그인 목록 응답 HTTP ${code}"
+        return 1
+    fi
+}
+
+# 인자: 마켓플레이스 이름, 그 커밋, 목록 파일, 켜 둔 플러그인 (줄마다). 설치된 플러그인 가운데 새 것은 "new\t<이름>", 견줄 값이 없으면 "unknown\t<이름>"
+comparePlugins() {
+    local baseline=""
+    [[ ! -f "${BASELINE}" ]] || baseline=$(cat "${BASELINE}")
+
+    jq -r --arg market "$1" --arg head "$2" --arg enabled "$4" --arg baseline "${baseline}" \
+        --slurpfile installed "${HOME}/.claude/plugins/installed_plugins.json" "${LISTED_VALUE_JQ}"'
+        ($enabled | split("\n")) as $names
+        | ($baseline | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries) as $received
+        | .plugins[]
+        | .name as $name
+        | "\($name)@\($market)" as $key
+        | select($names | index($key))
+        | ($installed[0].plugins[$key] // [] | map(select(.scope == "user"))[0] // .[0]) as $current
+        | select($current != null)
+        | listedValue($head) as $listed
+        | if $listed == null then "unknown\t\($name)"
+          else
+              ($current[$listed.field] // "" | if $listed.field == "gitCommitSha" then .[0:12] else . end) as $have
+              | if $listed.value == $have or $listed.value == $received[$key] then empty else "new\t\($name)" end
+          end' "$3"
+}
+
+# 인자: 마켓플레이스 이름, 켜 둔 플러그인 (줄마다), 임시 폴더. 그 마켓플레이스의 결과 줄들을 출력한다
+listMarketplaceAvailability() {
+    local market=$1
+    local url slug sha compared
+    local list="$3/marketplace.json"
+
+    url=$(marketplaceUrl "${market}")
+
+    if ! slug=$(githubSlug "${url}"); then
+        logCheck "${market} — GitHub 저장소가 아니라 플러그인 목록을 읽을 수 없음"
+        printf 'marketplace\t%s\tunknown\n' "${market}"
+        return 0
+    fi
+
+    if ! sha=$(remoteSha "${market}" / "${url}" HEAD) || ! fetchMarketplaceList "${market}" "${slug}" "${sha}" "${list}"; then
+        printf 'marketplace\t%s\tunknown\n' "${market}"
+        return 0
+    fi
+
+    if ! compared=$(comparePlugins "${market}" "${sha}" "${list}" "$2" 2>>"${LOG}"); then
+        logCheck "${market} — 플러그인 목록을 읽지 못함"
+        printf 'marketplace\t%s\tunknown\n' "${market}"
+        return 0
+    fi
+
+    awk -F'\t' -v market="${market}" '
+        $1 == "new" { names[++count] = $2 }
+        $1 == "unknown" { unknown = 1 }
+        END {
+            print "marketplace\t" market "\t" (count > 0 ? "new" : unknown ? "unknown" : "none")
+            for (i = 1; i <= count; i++) print "plugin\t" market "\t" names[i]
+        }' <<<"${compared}"
+}
+
+# 인자: 임시 폴더. 갱신 (updatePlugins) 과 같은 범위의 결과 줄들과, 그것을 합친 plugins 줄을 출력한다
+listPluginsAvailability() {
+    local markets enabled market lines=""
+    local state=none
+
+    # 갱신이 건너뛰는 장비에는 받을 것도 없다
+    if ! command -v "${CLAUDE_BIN}" >/dev/null 2>&1 \
+        || [[ ! -f "${HOME}/.claude/plugins/known_marketplaces.json" || ! -f "${HOME}/.claude/settings.json" ]]; then
+        printf 'plugins\tnone\n'
+        return 0
+    fi
+
+    if ! markets=$(listAutoUpdateMarketplaces 2>>"${LOG}") || ! enabled=$(listEnabledPlugins "${markets}" 2>>"${LOG}"); then
+        logCheck "플러그인 설정을 읽지 못함"
+        printf 'plugins\tunknown\n'
+        return 0
+    fi
+
+    while IFS= read -r market; do
+        [[ -n "${market}" ]] || continue
+        lines+=$(listMarketplaceAvailability "${market}" "${enabled}" "$1")$'\n'
+    done <<<"${markets}"
+
+    if grep -q $'^marketplace\t.*\tnew$' <<<"${lines}"; then
+        state=new
+    elif grep -q $'^marketplace\t.*\tunknown$' <<<"${lines}"; then
+        state=unknown
+    fi
+
+    printf 'plugins\t%s\n' "${state}"
+    printf '%s' "${lines}"
+}
+
+# 인자: dotfiles. 확인하고 결과를 한 번에 바꿔 넣는다. ( ) 안에서 부른다 — 여기서 난 오류와 trap 이 갱신에 닿지 않게
+checkAvailable() {
+    local dotfiles=$1
+    local tmp="${AVAILABLE}.tmp.$$"
+    local lastRunBefore workDir
+    lastRunBefore=$(lastRunLine)
+    workDir=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-update-check.XXXXXX") || return 1
+    # shellcheck disable=SC2064 # 지금 값으로 지운다
+    trap "rm -rf '${workDir}' '${tmp}'" EXIT
+
+    {
+        printf 'checked\t%s\n' "$(date +%s)"
+        printf 'dotfiles\t%s\n' "$(dotfilesAvailability "${dotfiles}")"
+        listPluginsAvailability "${workDir}"
+    } >"${tmp}" || return 1
+
+    # 확인하는 동안 갱신이 시작됐거나 끝났으면 받기 전의 결과다 — 버린다 (갱신이 끝에서 다시 확인한다)
+    if isUpdateRunning || [[ "$(lastRunLine)" != "${lastRunBefore}" ]]; then
+        return 0
+    fi
+
+    mv -f "${tmp}" "${AVAILABLE}"
+}
+
+# 인자: 마켓플레이스 이름 목록, 켜 둔 플러그인, 그 가운데 갱신이 성공한 것 (모두 줄마다).
+# 갱신이 성공한 플러그인의 지금 목록 값을 적는다 — 커밋이 달라도 플러그인의 version 이 같으면 claude 가 up_to_date 로 끝내
+# 설치된 값이 그대로 남으므로, 이 값이 원격과 같으면 새 것으로 보지 않는다. 실패한 플러그인은 전에 적은 값을 둔다
+recordBaseline() {
+    local tmp="${BASELINE}.tmp.$$"
+    local market location head plugin line received=""
+
+    while IFS= read -r market; do
+        [[ -n "${market}" ]] || continue
+
+        location=$(jq -r --arg market "${market}" '.[$market].installLocation // empty' "${HOME}/.claude/plugins/known_marketplaces.json")
+        head=""
+
+        # 공식 마켓플레이스는 git 저장소가 아니라 커밋을 .gcs-sha 에 적은 사본이다
+        if [[ -e "${location}/.git" ]]; then
+            head=$(git -C "${location}" rev-parse HEAD 2>/dev/null)
+        elif [[ -f "${location}/.gcs-sha" ]]; then
+            head=$(cat "${location}/.gcs-sha")
+        fi
+
+        received+=$(jq -r --arg market "${market}" --arg head "${head}" --arg succeeded "$3" "${LISTED_VALUE_JQ}"'
+            ($succeeded | split("\n")) as $names
+            | .plugins[]
+            | "\(.name)@\($market)" as $key
+            | select($names | index($key))
+            | listedValue($head)
+            | select(. != null)
+            | "\($key)\t\(.value)"' "${location}/.claude-plugin/marketplace.json" 2>>"${LOG}")$'\n'
+    done <<<"$1"
+
+    while IFS= read -r plugin; do
+        [[ -n "${plugin}" ]] || continue
+
+        line=$(awk -F'\t' -v key="${plugin}" '$1 == key' <<<"${received}")
+        [[ -n "${line}" || ! -f "${BASELINE}" ]] || line=$(awk -F'\t' -v key="${plugin}" '$1 == key' "${BASELINE}")
+        [[ -z "${line}" ]] || printf '%s\n' "${line}"
+    done <<<"$2" >"${tmp}"
+
+    mv -f "${tmp}" "${BASELINE}"
 }
 
 #--------------------------------------------------------------------------
@@ -799,7 +1076,7 @@ sendTestMail() {
 #--------------------------------------------------------------------------
 
 # 메뉴 막대 항목을 바로 다시 그린다 (SwiftBar 가 떠 있을 때만 — 아니면 5분 주기에 맡긴다)
-# 인자: 프레임 (선택) — "갱신 중" 아이콘의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
+# 인자: 프레임 (선택) — 도는 "갱신 중" 아이콘의 몇 번째 그림인지. 플러그인이 환경 변수 FRAME 으로 받는다
 # pgrep 에 -a 가 있어야 한다: 기본은 자기 조상을 빼고 찾아서, 메뉴의 "지금 업데이트" 로 SwiftBar 가 띄운 실행에서는 SwiftBar 를 못 찾는다
 refreshMenuBar() {
     local frame=${1:-}
@@ -809,16 +1086,19 @@ refreshMenuBar() {
     /usr/bin/open -g "swiftbar://refreshplugin?name=${SWIFTBAR_PLUGIN}${frame:+&FRAME=${frame}}" >/dev/null 2>&1 || true
 }
 
-# 이 실행이 도는 동안 메뉴 막대의 "갱신 중" 아이콘을 돌린다 — 0.5초마다 다음 프레임으로 다시 그리게 한다
-# (exec 로 새 판을 불러도 pid 가 같아 계속 돈다. 실행이 끝나면 0.5초 안에 멈춘다)
+# 이 실행이 도는 동안 메뉴 막대의 "갱신 중" 아이콘을 돌린다 — 0.25초마다 다음 프레임으로 다시 그리게 한다
+# (exec 로 새 판을 불러도 pid 가 같아 계속 돈다. 실행이 끝나거나 강제로 죽으면 곧 멈추고, 한 번 더 그려 도는 표시를 거둔다)
+# scripts/harness-check.sh 에도 같은 것이 있다 — 바꾸면 거기도 바꾼다
 animateMenuBar() {
     local frame=0
 
     while kill -0 "$$" 2>/dev/null; do
         refreshMenuBar "${frame}"
-        frame=$(((frame + 1) % 8))
-        sleep 0.5
+        frame=$(((frame + 1) % 4))
+        sleep 0.25
     done
+
+    refreshMenuBar
 }
 
 # 인자: 명령 이름... — 없는 것을 출력한다
@@ -841,6 +1121,13 @@ main() {
             ;;
         --dismiss)
             writeStatusLine "${2:?지울 대상 이름}" ""
+            refreshMenuBar
+            return 0
+            ;;
+        --check)
+            ! isUpdateRunning || return 0
+            exportUnattendedGit
+            (checkAvailable "$(findDotfiles)") || logCheck "끝내지 못함"
             refreshMenuBar
             return 0
             ;;
@@ -887,6 +1174,7 @@ main() {
     updatePlugins
 
     writeStatusLine last_run "last_run"$'\t'"$(date '+%Y-%m-%d %H:%M')"$'\t'"$(date +%s)"
+    (checkAvailable "${dotfiles}") || logCheck "끝내지 못함"
     refreshMenuBar
     notifyIfNew "${dotfiles}"
     log "===== 완료 ====="

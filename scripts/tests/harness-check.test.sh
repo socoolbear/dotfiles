@@ -916,16 +916,20 @@ assertTrue "보고서 없음: --report 도 말함" said "아직 보고서가 없
 assertTrue "보고서 없음: 상태 폴더를 만들지 않음" test ! -e "${STATE}"
 assertTrue "SwiftBar 가 없음: 다시 그리지 않음" test ! -e "${FAKE_DIR}/open-args"
 
+sleep 1   # 앞 시험의 점검이 아이콘을 돌리던 반복이 마저 끝나게 한다
 touch "${FAKE_DIR}/swiftbar-running"
 enableCheck
 assertEq "켜기: 다시 그림" "-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(cat "${FAKE_DIR}/open-args")"
 rm "${FAKE_DIR}/open-args"
 writeFinding "${SKILL_PATH}"
 runCheck "${TUESDAY}"
-assertEq "점검: 시작할 때와 잠금을 푼 뒤에 다시 그림" "locked unlocked" "$(awk '{ print $NF }' "${FAKE_DIR}/open-args" | paste -sd ' ' -)"
+sleep 1   # 아이콘을 돌리는 반복이 마저 끝나게 한다
+assertEq "점검: 시작하면 잠근 채 첫 그림부터 돌림" "-g swiftbar://refreshplugin?name=dotfiles&FRAME=0 locked" "$(head -n 1 "${FAKE_DIR}/open-args")"
+assertEq "점검: 잠금을 푼 뒤 그림 번호 없이 다시 그려 도는 표시를 거둠" "-g swiftbar://refreshplugin?name=dotfiles unlocked" "$(tail -n 1 "${FAKE_DIR}/open-args")"
 assertEq "새 지적: 안 본 것 1건" "모순 해결|alpha|${SKILL_PATH}" "$(cat "${STATE}/unread")"
 assertEq "안 본 지적 파일 600" 600 "$(fileMode "${STATE}/unread")"
 runCheck "${WEDNESDAY}" --force
+sleep 1
 assertTrue "안 본 채 다시 점검: 이미 알린 지적이지만" said "새 지적 0건"
 assertEq "안 본 채 다시 점검: 안 본 것으로 남음" 1 "$(grep -c . "${STATE}/unread")"
 touch "${FAKE_DIR}/open-fails"
@@ -1111,14 +1115,14 @@ testPlugin() {
 
   printf 'a|b|c\nd|e|f\n' > "${STATE}/unread"
   runPlugin "${TUESDAY}"
-  assertEq "새 지적: 수" "2 | sfimage=checklist" "$(menuTitle)"
+  assertEq "새 지적: 수" ":checklist: 2" "$(menuTitle)"
   assertTrue "새 지적: 건수 줄" menuHas "새 지적 2건 | color=#1d1d1f,#f5f5f7"
 
   mkdir "${STATE}/lock"
   echo "$$" > "${STATE}/lock/pid"
   epochOf '2026-12-29 15:28' > "${STATE}/lock/started"
   runPlugin "${TUESDAY}"
-  assertEq "도는 중: 진행 표시" "점검 중… | sfimage=progress.indicator" "$(menuTitle)"
+  assertEq "도는 중: 진행 표시" "점검 중… | sfimage=circle.lefthalf.filled" "$(menuTitle)"
   assertTrue "도는 중: 누를 수 없음" menuHas "점검 중… (15:28 시작) | color=gray"
   assertTrue "도는 중: 지금 점검하기가 없음" menuLacks "지금 점검하기"
   epochOf '2026-12-29 13:29' > "${STATE}/lock/started"
@@ -1134,7 +1138,7 @@ testPlugin() {
   writeStamp failures '2026-12-29 15:20' 2
   echo "2026-12-29 15:20 이유" > "${STATE}/mail-failed"
   runPlugin "${TUESDAY}"
-  assertEq "로그인 실패: 주황과 수" "2 | sfimage=checklist sfcolor=orange" "$(menuTitle)"
+  assertEq "로그인 실패: 주황과 수" ":checklist: 2 | sfcolor=orange" "$(menuTitle)"
   assertTrue "로그인 실패: 이유" menuHas "Claude 로그인이 풀렸거나 거절됨 | color=orange"
   assertTrue "로그인 실패: 할 일" menuHas "터미널에서 claude 를 열어 /login 으로 다시 로그인합니다. | color=gray"
   assertTrue "로그인 실패: 때와 횟수" menuHas "오늘 15:20, 2번째 실패 | color=gray"

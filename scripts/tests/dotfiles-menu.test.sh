@@ -15,6 +15,7 @@ UPDATE_STATE="${HOME_DIR}/.local/state/dotfiles-update"
 UPDATE_LOG="${HOME_DIR}/Library/Logs/dotfiles-auto-update.log"
 CHECK_STATE="${HOME_DIR}/.local/state/harness-check"
 ENABLED="${HOME_DIR}/.config/dotfiles/harness-check"
+CHECKER="${HOME_DIR}/.local/bin/harness-check"
 
 NOW=1798558200   # 2026-12-29 15:30 UTC
 DAY=86400
@@ -100,13 +101,18 @@ writeNormalStatus() {
   addLastRun "$(( NOW - 4 * 3600 ))"
 }
 
-# 업데이트만 있는 장비. 갱신 스크립트는 불리면 흔적을 남기는 가짜다
+# 업데이트만 있는 장비 (점검 명령 없음). 갱신 스크립트는 불리면 흔적을 남기는 가짜다
 resetWorld() {
   rm -rf "${HOME_DIR}"
   mkdir -p "$(dirname "${UPDATER}")" "${UPDATE_STATE}" "$(dirname "${UPDATE_LOG}")" "${CHECK_STATE}" "$(dirname "${ENABLED}")"
   printf '#!/bin/sh\ntouch "%s/called"\n' "${ROOT}" > "${UPDATER}"
   chmod +x "${UPDATER}"
   writeNormalStatus
+}
+
+# 점검 명령도 불리면 흔적을 남기는 가짜다
+installChecker() {
+  cp "${UPDATER}" "${CHECKER}"
 }
 
 enableCheck() {
@@ -127,8 +133,8 @@ testNormal() {
   assertTrue "정상: 지금 업데이트" menuHas "지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
   assertTrue "정상: 로그 열기" menuHas "로그 열기 | bash=/usr/bin/open param1=-t param2=${UPDATE_LOG} terminal=false"
   assertTrue "정상: 주황 없음" menuLacks orange
-  assertTrue "점검이 꺼진 장비: 점검 부분 없음" menuLacks "점검"
-  assertEq "점검이 꺼진 장비: 구분선 하나" 1 "$(grep -cx -- '---' "${MENU}")"
+  assertTrue "점검 명령 없음: 점검 부분 없음" menuLacks "점검"
+  assertEq "점검 명령 없음: 구분선 하나" 1 "$(grep -cx -- '---' "${MENU}")"
 
   enableCheck
   runMenu
@@ -152,6 +158,52 @@ testNormal() {
   assertTrue "상태 파일 없음: 말함" menuHas "아직 확인한 적 없음 | color=gray"
   assertTrue "상태 파일 없음: 지금 업데이트" menuHas "지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
   assertEq "상태 파일 없음: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
+}
+
+testDisabledCheck() {
+  local section
+
+  section="$(printf '%s\n' "---" "하네스 점검 | size=11 ${TEXT_COLOR}" "꺼짐 | color=gray" \
+    "이 장비에서 켜기 | bash=${CHECKER} param1=--enable terminal=false refresh=true")"
+
+  echo "1-1. 꺼진 하네스 점검"
+  resetWorld
+  installChecker
+  runMenu
+  assertEq "꺼짐: 아이콘만" ":checklist:" "$(menuTitle)"
+  assertEq "꺼짐: 업데이트 뒤에 제목 · 꺼짐 · 켜기만" "${section}" "$(sed '1,/^로그 열기 /d' "${MENU}")"
+  assertEq "꺼짐: 오류 없음" "" "$(cat "${MENU_ERRORS}")"
+  cp "${MENU}" "${MENU}.clean"
+
+  printf 'a\nb\n' > "${CHECK_STATE}/unread"
+  printf '%s\t이유\t할 일\n' "$(( NOW - 60 ))" > "${CHECK_STATE}/last-failure"
+  echo "$(( NOW - 60 )) 3" > "${CHECK_STATE}/failures"
+  echo "$(( NOW - 60 ))" > "${CHECK_STATE}/skipped-busy"
+  echo "$(( NOW - 90 * DAY ))" > "${CHECK_STATE}/enabled-at"
+  touch "${CHECK_STATE}/mail-failed" "${CHECK_STATE}/report.md"
+  mkdir "${CHECK_STATE}/lock"
+  echo "$$" > "${CHECK_STATE}/lock/pid"
+  echo "$(( NOW - 60 ))" > "${CHECK_STATE}/lock/started"
+  runMenu
+  assertEq "꺼짐 + 남은 상태 파일: 제목과 메뉴가 그대로" "$(cat "${MENU}.clean")" "$(cat "${MENU}")"
+
+  echo 30 > "${ENABLED}"
+  runMenu
+  assertEq "같은 상태 파일로 켜짐: 도는 중" "점검 중… | sfimage=progress.indicator" "$(menuTitle)"
+  assertTrue "켜짐: 끄기" menuHas "이 장비에서 끄기 | bash=${CHECKER} param1=--disable terminal=false refresh=true"
+  assertTrue "켜짐: 켜기 없음" menuLacks "이 장비에서 켜기"
+  assertTrue "켜짐: 꺼짐 없음" menuLacks "꺼짐"
+
+  rm "${ENABLED}"
+  chmod -x "${CHECKER}"
+  runMenu
+  assertEq "꺼짐 + 실행할 수 없는 점검 명령: 아이콘만" ":checklist:" "$(menuTitle)"
+  assertTrue "꺼짐 + 실행할 수 없는 점검 명령: 점검 부분 없음" menuLacks "점검"
+
+  chmod +x "${CHECKER}"
+  rm "${UPDATER}"
+  runMenu
+  assertEq "꺼짐 + 업데이트 부분 없음: 출력 없음" "" "$(cat "${MENU}" "${MENU_ERRORS}")"
 }
 
 testProblems() {
@@ -305,11 +357,12 @@ testPluginName
 # macOS 의 date · stat 로 돌므로 그것이 없는 곳 (CI 의 ubuntu) 에서는 건너뛴다
 if /bin/date -r 0 -v+1d >/dev/null 2>&1; then
   testNormal
+  testDisabledCheck
   testProblems
   testMarketplaces
   testRunning
   testText
-  assertTrue "메뉴를 그리는 동안 갱신 스크립트를 부르지 않음" test ! -e "${ROOT}/called"
+  assertTrue "메뉴를 그리는 동안 갱신 스크립트 · 점검 명령을 부르지 않음" test ! -e "${ROOT}/called"
 else
   echo "  건너뜀 — macOS 의 date 가 없음"
 fi

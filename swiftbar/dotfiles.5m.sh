@@ -7,7 +7,7 @@
 #
 # 업데이트 부분: 갱신 스크립트가 있는 장비에서 늘 보인다. 대상마다 상태 파일의 메뉴 줄 ("<대상>: <짧은 상태>") 을, 플러그인 아래에는 갱신한 마켓플레이스를 보인다.
 #   문제 (직접 확인 필요 · 실패, 하루 넘게 이어진 "받아오지 못함", 3일 넘게 돌지 않은 자동 갱신) 만 주황색이고, 그 줄의 하위 메뉴에 상세 · 시작 시각 · 이번 실행의 오류 문장을 둔다.
-# 하네스 점검 부분: 켜짐 파일이 있는 장비에서만 보인다.
+# 하네스 점검 부분: 켜짐 파일이 있으면 상태와 메뉴를 보인다. 없으면 업데이트 부분과 점검 명령이 있는 장비에서만 「꺼짐」 과 켜기를 보인다.
 #   로그인이 풀리면 메일도 못 나가므로 (같은 claude 를 쓴다) 실패의 이유와 할 일을 여기서 보인다.
 # 두 부분이 모두 없으면 아무것도 출력하지 않는다 — SwiftBar 는 빈 출력이면 메뉴 막대에 항목을 두지 않는다.
 #
@@ -395,6 +395,13 @@ collectCheck() {
     CHECK_LINES+=("이 장비에서 끄기 | bash=${CHECKER} param1=--disable terminal=false refresh=true")
 }
 
+# 꺼진 장비 — 상태 파일은 읽지 않는다 (남아 있는 지적 · 실패 · 잠금이 제목의 숫자와 색을 바꾸지 않게)
+collectDisabledCheck() {
+    CHECK_LINES+=("하네스 점검 | size=11 ${TEXT_COLOR}")
+    CHECK_LINES+=("꺼짐 | color=gray")
+    CHECK_LINES+=("이 장비에서 켜기 | bash=${CHECKER} param1=--enable terminal=false refresh=true")
+}
+
 #--------------------------------------------------------------------------
 
 printTitle() {
@@ -425,7 +432,13 @@ printTitle() {
 }
 
 [[ ! -x "${UPDATER}" ]] || collectUpdate
-[[ ! -f "${ENABLED_FLAG}" ]] || collectCheck
+
+# 꺼짐만으로는 메뉴 막대에 항목을 만들지 않는다 — 업데이트 부분이 있을 때만 덧붙인다
+if [[ -f "${ENABLED_FLAG}" ]]; then
+    collectCheck
+elif [[ -x "${CHECKER}" ]] && (( ${#UPDATE_LINES[@]} > 0 )); then
+    collectDisabledCheck
+fi
 
 (( ${#UPDATE_LINES[@]} + ${#CHECK_LINES[@]} > 0 )) || exit 0
 

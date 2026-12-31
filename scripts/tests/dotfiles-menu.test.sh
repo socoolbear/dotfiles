@@ -495,6 +495,40 @@ testAvailable() {
   assertTitle "안 본 지적 + 한쪽만 새 버전: 건수 배지" count2
   assertTrue "한쪽만 새 버전: 확인된 만큼" menuHas "업데이트: 새 버전 1개 | ${GRAY}"
 
+  echo "4-1-1. taskspace 반영"
+  resetWorld
+  writeAvailable "$(( NOW - 60 ))" dotfiles=none plugins=none taskspace=new
+  runMenu
+  assertTitle "반영이 남음: 화살표 배지" new
+  assertEq "반영이 남음: 하나로 세고 지금 업데이트" "${UPDATE_BUTTON}" "$(lineAfter "업데이트: 새 버전 1개 | ${GRAY}")"
+  assertTrue "반영이 남음 (상태 파일에 줄 없음): 더 보기" menuHas "--taskspace: 반영할 것 있음 | ${GRAY}"
+
+  addStatus taskspace latest "최신" "${NOW}" "taskspace: 최신"
+  runMenu
+  assertEq "반영이 남음 (지난 갱신은 최신): 한 줄만" "--taskspace: 반영할 것 있음 | ${GRAY}" "$(grep 'taskspace' "${MENU}")"
+
+  writeAvailable "$(( NOW - 60 ))" dotfiles=none plugins=none taskspace=none
+  runMenu
+  assertTitle "남은 것 없음: 배지 없음" none
+  assertTrue "남은 것 없음: 상태 줄" menuHas "업데이트: 최신 | ${GRAY}"
+  assertTrue "남은 것 없음: 더 보기" menuHas "--taskspace: 최신 | ${GRAY}"
+
+  writeAvailable "$(( NOW - 60 ))" dotfiles=none plugins=none
+  runMenu
+  assertTrue "taskspace 줄이 없는 옛 결과: 최신" menuHas "업데이트: 최신 | ${GRAY}"
+  assertTrue "taskspace 줄이 없는 옛 결과: 확인 못함이 없음" menuLacks "확인 못"
+
+  writeAvailable "$(( NOW - 60 ))" dotfiles=none plugins=none taskspace=unknown
+  runMenu
+  assertTrue "확인 못함: 상태 줄" menuHas "업데이트: 확인 못함 | ${GRAY}"
+  assertTrue "확인 못함: 더 보기" menuHas "--taskspace: 확인 못함 | ${GRAY}"
+
+  writeNormalStatus
+  addStatus taskspace manual "반영 실패: solo (시간 초과 600초) — 할 일" "${NOW}" "taskspace: 반영 실패 1곳"
+  runMenu
+  assertTitle "반영 실패: 문제 배지" problem
+  assertEq "반영 실패: 빨간 줄과 어디인지" "--반영 실패: solo (시간 초과 600초) | ${GRAY}" "$(lineAfter "taskspace: 반영 실패 1곳 | ${RED} refresh=true")"
+
   echo "4-2. 확인 못함 · 낡은 결과"
   resetWorld
   printf 'first-market\tlatest\n' > "${UPDATE_STATE}/marketplaces"

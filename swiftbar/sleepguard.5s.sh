@@ -82,6 +82,7 @@ UPDATE_RUNNING_SINCE=""
 # 새 버전 확인의 결과 — new · none · unknown (결과가 없거나 낡았으면 모두 unknown)
 DOTFILES_AVAILABLE=unknown
 PLUGINS_AVAILABLE=unknown
+TASKSPACE_AVAILABLE=unknown   # new 는 워크스페이스에 업데이트 반영이 남음. 쓸 결과에 줄이 없으면 (워크스페이스 없는 장비 · 옛 판) 빈 글
 MARKET_STATES=()   # "<마켓플레이스>\t<상태>"
 NEW_PLUGINS=()     # "<마켓플레이스>\t<플러그인>"
 CHECKED_AT="아직 없음"
@@ -159,6 +160,11 @@ readUpdateStatus() {
     ' "${UPDATE_STATUS}"
 }
 
+# 인자: 상태 (new · unknown). 그 상태인 대상이 하나라도 있는가
+hasAvailability() {
+    [[ " ${DOTFILES_AVAILABLE} ${PLUGINS_AVAILABLE} ${TASKSPACE_AVAILABLE} " == *" $1 "* ]]
+}
+
 # 새 버전 확인의 결과를 읽는다. 3시간 넘게 지났거나 마지막 갱신보다 앞선 결과는 시각만 보이고 쓰지 않는다
 readAvailable() {
     local checkedAt="" lastRunAt kind name state
@@ -178,16 +184,19 @@ readAvailable() {
         return 0
     fi
 
+    TASKSPACE_AVAILABLE=""
+
     while IFS=$'\t' read -r kind name state; do
         case "${kind}" in
             dotfiles) DOTFILES_AVAILABLE=${name} ;;
             plugins) PLUGINS_AVAILABLE=${name} ;;
+            taskspace) TASKSPACE_AVAILABLE=${name} ;;
             marketplace) MARKET_STATES+=("${name}"$'\t'"${state}") ;;
             plugin) NEW_PLUGINS+=("${name}"$'\t'"${state}") ;;
         esac
     done <"${UPDATE_AVAILABLE}"
 
-    if [[ "${DOTFILES_AVAILABLE}" == "unknown" || "${PLUGINS_AVAILABLE}" == "unknown" || "${MARKET_STATES[*]}" == *$'\tunknown'* ]]; then
+    if hasAvailability unknown || [[ "${MARKET_STATES[*]}" == *$'\tunknown'* ]]; then
         CHECKED_AT+=" (확인 못한 것 있음)"
     fi
 }
@@ -208,15 +217,19 @@ marketAvailability() {
 
 # 문제가 아닌 대상의 짧은 상태를 출력한다. 인자: 종류 (latest · normal · problem), 대상, 메뉴 줄
 targetLine() {
-    local available=""
+    local available="" newText="새 버전 있음"
 
     case "$2" in
         dotfiles) available=${DOTFILES_AVAILABLE} ;;
         plugins) available=${PLUGINS_AVAILABLE} ;;
+        taskspace)
+            available=${TASKSPACE_AVAILABLE}
+            newText="반영할 것 있음"
+            ;;
     esac
 
     if [[ "$1" != "problem" && "${available}" == "new" ]]; then
-        echo "${3%%: *}: 새 버전 있음"
+        echo "${3%%: *}: ${newText}"
     elif [[ "$1" == "latest" && "${available}" == "unknown" ]]; then
         # 업데이트 때는 최신이었어도 지금 확인하지 못했으면 최신이라고 하지 않는다
         echo "${3%%: *}: 확인 못함"
@@ -338,10 +351,11 @@ availableText() {
     local count=${#NEW_PLUGINS[@]}
 
     [[ "${DOTFILES_AVAILABLE}" != "new" ]] || count=$((count + 1))
+    [[ "${TASKSPACE_AVAILABLE}" != "new" ]] || count=$((count + 1))
 
     if (( count > 0 )); then
         echo "새 버전 ${count}개"
-    elif [[ "${DOTFILES_AVAILABLE}" == "none" && "${PLUGINS_AVAILABLE}" == "none" ]]; then
+    elif ! hasAvailability unknown && [[ "${DOTFILES_AVAILABLE}" == "none" && "${PLUGINS_AVAILABLE}" == "none" ]]; then
         echo "최신"
     else
         echo "확인 못함"
@@ -350,7 +364,7 @@ availableText() {
 
 collectUpdate() {
     local updateButton="지금 업데이트 | bash=${UPDATER} terminal=false refresh=true"
-    local kind target line detail since available
+    local kind target line detail since available hasTaskspace=0
     UPDATE_RUNNING_SINCE=$(updateRunningSince)
     readAvailable
     available=$(availableText)
@@ -363,8 +377,14 @@ collectUpdate() {
             fi
 
             [[ "${kind}" != "problem" ]] || addUpdateProblem "${target}" "${line}" "${detail}" "${since}"
+            [[ "${target}" != "taskspace" ]] || hasTaskspace=1
             [[ -z "${target}" ]] || addTarget "${kind}" "${target}" "${line}"
         done < <(readUpdateStatus)
+    fi
+
+    # 아직 갱신이 taskspace 를 적은 적이 없어도 새 버전에 센 것은 보인다
+    if (( ! hasTaskspace )) && [[ "${TASKSPACE_AVAILABLE}" == "new" ]]; then
+        addTarget normal taskspace "taskspace: 반영할 것 있음"
     fi
 
     UPDATE_DETAILS+=("--확인 ${CHECKED_AT} · 업데이트 ${UPDATED_AT} | ${GRAY}")
@@ -620,7 +640,7 @@ selectBadge() {
         echo problem
     elif (( UNREAD > 0 )); then
         echo unread
-    elif [[ "${DOTFILES_AVAILABLE}" == "new" || "${PLUGINS_AVAILABLE}" == "new" ]]; then
+    elif hasAvailability new; then
         echo new
     else
         echo none

@@ -35,6 +35,10 @@
 # 무인 실행에서 1Password SSH 에이전트의 승인 창이 뜨지 않도록 GitHub 의 SSH 원격 (git@github.com:) 은 HTTPS 로 바꿔 받는다
 # (받기만 하므로 공개 저장소면 인증이 필요 없다). 그래도 SSH 로 남는 원격 (다른 호스트 · ssh 설정의 별칭) 은 받지 않고 직접 확인 필요로 둔다.
 #
+# taskspace 반영 — 플러그인을 받은 뒤 이 장비의 taskspace 워크스페이스에 업데이트 반영이 남았으면 taskspace.sh upgrade 를 돌린다.
+# upgrade 는 커밋 · push 를 하므로 위와 달리 그 저장소의 평소 git 설정 (SSH · 커밋 서명) 을 쓰고, 1Password 승인 창이 뜰 수 있다.
+# 승인을 받지 못하면 저장소마다 10분 뒤 끊고 직접 확인 필요로 적으며, 다음 실행이 이어서 끝낸다. 서명을 끄거나 우회하지 않는다.
+#
 # 새 업데이트 확인 (--check) — 받지 않고 원격에 새 것이 있는지만 보아 available 에 적는다 (launchd: com.socoolbear.dotfiles-update-check, 1시간마다).
 # 작업 트리 · 플러그인 · status · notified 를 바꾸지 않고, 메일을 보내지 않고, 잠금을 쓰지 않는다. 갱신이 도는 중이면 건너뛴다.
 # 갱신도 끝에서 같은 확인을 한 번 한다 (받은 것이 "새 것 있음" 으로 남지 않게). 새 것이 있는 것은 문제가 아니라 메뉴 막대에 화살표 배지만 붙인다.
@@ -58,6 +62,9 @@ readonly AVAILABLE="${STATE_DIR}/available"
 readonly BASELINE="${STATE_DIR}/baseline"
 readonly LOCK="${STATE_DIR}/lock"
 readonly SYNC_PENDING="${STATE_DIR}/sync-pending"
+# upgrade 를 시작했지만 성공하지 못한 워크스페이스의 경로를 한 줄씩. 파일은 고쳤는데 커밋 · push 를 못 했으면 check 에는
+# 남은 것이 없다고 나오므로, 여기 있으면 check 와 상관없이 다시 upgrade 한다
+readonly TASKSPACE_PENDING="${STATE_DIR}/taskspace-pending"
 readonly NOTIFIED="${STATE_DIR}/notified"
 readonly MAIL_FAILED_FLAG="${STATE_DIR}/mail-failed"
 readonly MAIL_ENABLED="${DOTFILES_AUTO_UPDATE_MAIL:-1}"
@@ -67,6 +74,11 @@ readonly LOG="${HOME}/Library/Logs/dotfiles-auto-update.log"
 readonly MAX_LOG_BYTES=$((1024 * 1024))
 readonly FETCH_TIMEOUT_SECONDS=60
 readonly CLAUDE_TIMEOUT_SECONDS=180
+readonly TASKSPACE_CHECK_TIMEOUT_SECONDS=60
+# 1Password 승인을 기다릴 시간까지 (시험용으로 바꿀 수 있다)
+readonly TASKSPACE_UPGRADE_TIMEOUT_SECONDS="${DOTFILES_AUTO_UPDATE_TASKSPACE_TIMEOUT:-600}"
+# 이 폴더 바로 아래와 그 아래 한 단계에서 taskspace 워크스페이스를 찾는다
+readonly TASKSPACE_PARENT="${DOTFILES_AUTO_UPDATE_TASKSPACE_PARENT:-${HOME}/code}"
 readonly SWIFTBAR_PLUGIN="sleepguard"
 # 실패 경로 시험용으로 바꿀 수 있다 (없는 명령 이름을 넣어 "명령 없음" 을 시험)
 readonly CLAUDE_BIN="${DOTFILES_AUTO_UPDATE_CLAUDE:-claude}"
@@ -90,7 +102,8 @@ rotateLog() {
     fi
 }
 
-# 인자: 초, 명령... — timeout 이 없는 장비는 perl alarm 으로, 그것도 없으면 제한 없이 돌린다
+# 인자: 초, 명령... — timeout 이 없는 장비는 perl alarm 으로, 그것도 없으면 제한 없이 돌린다.
+# 시간이 다 되면 명령이 부른 것까지 끝낸다 (perl 도 timeout 처럼 프로세스 그룹에 보낸다) — 남은 git 이 index.lock 을 쥐고 있지 않게
 runLimited() {
     local seconds=$1
     shift
@@ -98,7 +111,15 @@ runLimited() {
     if command -v timeout >/dev/null 2>&1; then
         timeout "${seconds}" "$@"
     elif command -v perl >/dev/null 2>&1; then
-        perl -e 'alarm shift; exec @ARGV' "${seconds}" "$@"
+        # shellcheck disable=SC2016 # perl 의 변수다
+        perl -e '
+            my $seconds = shift;
+            my $pid = fork // exit 125;
+            if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+            $SIG{ALRM} = sub { kill "TERM", -$pid; waitpid $pid, 0; exit 142 };
+            alarm $seconds;
+            waitpid $pid, 0;
+            exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${seconds}" "$@"
     else
         "$@"
     fi
@@ -708,8 +729,152 @@ updatePlugins() {
 }
 
 #--------------------------------------------------------------------------
+# 대상 ③ taskspace 워크스페이스 — 받은 플러그인의 업데이트를 워크스페이스에 반영한다 (taskspace.sh upgrade)
+#   설치본 · 워크스페이스를 찾는 방식과 check 의 문구는 scripts/workspace-refresh.sh 도 쓴다 — 바꾸면 거기도 바꾼다
+#--------------------------------------------------------------------------
+
+# 설치된 taskspace 플러그인의 스크립트 경로를 출력한다. 갱신하면 경로가 바뀌므로 쓸 때마다 다시 읽는다
+taskspaceScript() {
+    local root script
+    root=$(jq -r '[.plugins["taskspace@socoolbear-cc-marketplace"][]? | select((.scope // "user") == "user")] | last | .installPath // empty' \
+        "${HOME}/.claude/plugins/installed_plugins.json" 2>/dev/null) || return 1
+    script="${root}/skills/taskspace/scripts/taskspace.sh"
+
+    [[ -n "${root}" && -f "${script}" ]] || return 1
+    echo "${script}"
+}
+
+isTaskspaceRoot() {
+    [[ -d "$1/tasks" ]] && [[ -f "$1/repos.txt" || -d "$1/.bares" ]]
+}
+
+# upgrade 를 부를 폴더를 한 줄씩 출력한다 — 워크스페이스 여럿을 묶은 저장소면 그 꼭대기 하나, 아니면 워크스페이스 자신.
+# 다른 저장소의 worktree (.git 이 파일) 는 뺀다 — 작업 브랜치에 커밋 · push 하지 않게
+listTaskspaces() {
+    local parent dir top place seen=""
+
+    for parent in "${TASKSPACE_PARENT}"/*/; do
+        for dir in "${parent}" "${parent}"*/; do
+            isTaskspaceRoot "${dir}" || continue
+
+            top=$(git -C "${dir}" rev-parse --show-toplevel 2>/dev/null || true)
+            [[ ! "${top}" -ef "${parent}" ]] || dir=${parent}
+            place=$(cd "${dir}" && pwd -P) || continue
+
+            [[ ! -f "${place}/.git" ]] || continue
+            ! grep -qxF -- "${place}" <<<"${seen}" || continue
+
+            seen+="${place}"$'\n'
+            echo "${place}"
+        done
+    done
+}
+
+# 인자: 스크립트, 폴더. 업데이트 반영이 남았으면 new, 없으면 none, 확인하지 못했으면 unknown (읽기 전용).
+# check 는 다른 안내 (요구 선언 · 기록 중복) 도 내므로 그 문구가 있을 때만 남은 것으로 본다
+taskspaceAvailability() {
+    local output
+
+    if ! output=$(cd "$2" && runLimited "${TASKSPACE_CHECK_TIMEOUT_SECONDS}" env -u TASKSPACE_ROOT /bin/bash "$1" check </dev/null 2>/dev/null); then
+        echo unknown
+    elif [[ "${output}" == *"업데이트 반영이 남아"* ]]; then
+        echo new
+    else
+        echo none
+    fi
+}
+
+isTaskspacePending() {
+    grep -qxF -- "$1" "${TASKSPACE_PENDING}" 2>/dev/null
+}
+
+# 인자: 폴더
+clearTaskspacePending() {
+    local rest
+    rest=$(grep -vxF -- "$1" "${TASKSPACE_PENDING}" || true)
+
+    if [[ -n "${rest}" ]]; then
+        printf '%s\n' "${rest}" >"${TASKSPACE_PENDING}"
+    else
+        rm -f "${TASKSPACE_PENDING}"
+    fi
+}
+
+# 인자: 스크립트, 폴더. 반영하고, 못 했으면 짧은 이유를 출력하고 1. 명령의 출력은 로그에만 남긴다.
+# 무인 실행용 git 설정 (GitHub SSH → HTTPS) 을 빼 그 저장소의 평소 계정 (SSH) 과 커밋 서명을 그대로 쓴다
+upgradeTaskspace() {
+    local script=$1
+    local place=$2
+    local exitCode=0 left reason error
+
+    log "==> taskspace upgrade: ${place}"
+    isTaskspacePending "${place}" || printf '%s\n' "${place}" >>"${TASKSPACE_PENDING}"
+
+    (cd "${place}" && runLimited "${TASKSPACE_UPGRADE_TIMEOUT_SECONDS}" env -u TASKSPACE_ROOT -u GIT_CONFIG_COUNT \
+        -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 \
+        /bin/bash "${script}" upgrade </dev/null >>"${LOG}" 2>&1) || exitCode=$?
+
+    if (( exitCode == 0 )); then
+        clearTaskspacePending "${place}"
+        left=$(taskspaceAvailability "${script}" "${place}")
+        [[ "${left}" != "none" ]] || return 0
+    fi
+
+    case "${exitCode}" in
+        0) reason="upgrade 뒤에도 남음" ;;
+        124 | 142) reason="시간 초과 ${TASKSPACE_UPGRADE_TIMEOUT_SECONDS}초" ;;
+        *) reason="upgrade 실패, exit ${exitCode}" ;;
+    esac
+
+    error=$(LC_ALL=C awk '/ ==> taskspace upgrade: / { found = "" } /^❌ / { found = $0 } END { print found }' "${LOG}")
+    log "taskspace: ${place##*/} — ${error:-${reason}}"
+    echo "${reason}"
+    return 1
+}
+
+updateTaskspaces() {
+    local script places
+    script=$(taskspaceScript) || script=""
+    places=$(listTaskspaces)
+
+    if [[ -z "${script}" || -z "${places}" ]]; then
+        writeStatusLine taskspace ""
+        return 0
+    fi
+
+    local upgraded=() failed=() place name state reason
+    while IFS= read -r place; do
+        name=${place##*/}
+        state=$(taskspaceAvailability "${script}" "${place}")
+        ! isTaskspacePending "${place}" || state=new
+
+        case "${state}" in
+            none) ;;
+            unknown) failed+=("${name} (확인 못함)") ;;
+            *)
+                if reason=$(upgradeTaskspace "${script}" "${place}"); then
+                    upgraded+=("${name}")
+                else
+                    failed+=("${name} (${reason})")
+                fi
+                ;;
+        esac
+    done <<<"${places}"
+
+    if (( ${#failed[@]} > 0 )); then
+        setStatus taskspace manual "반영 실패 ${#failed[@]}곳" \
+            "반영 실패: $(joinBy ", " "${failed[@]}") — 「지금 업데이트」 를 다시 누르거나 그 워크스페이스의 세션에서 taskspace upgrade"
+    elif (( ${#upgraded[@]} > 0 )); then
+        setStatus taskspace updated "반영함 ${#upgraded[@]}곳" "반영함: $(joinBy ", " "${upgraded[@]}")"
+    else
+        setStatus taskspace latest "최신"
+    fi
+}
+
+#--------------------------------------------------------------------------
 # 새 업데이트 확인 — 받지 않고 원격에 새 것이 있는지만 본다 (--check 와 갱신의 끝). 결과는 AVAILABLE 에만 쓴다
-#   줄: checked <epoch> · dotfiles <상태> · plugins <상태> · marketplace <이름> <상태> · plugin <마켓플레이스> <새 것이 있는 플러그인>  (탭으로 나눔)
+#   줄: checked <epoch> · dotfiles <상태> · plugins <상태> · marketplace <이름> <상태> · plugin <마켓플레이스> <새 것이 있는 플러그인>
+#       · taskspace <상태> (new 는 업데이트 반영이 남음. 플러그인이나 워크스페이스가 없는 장비에는 줄이 없다)  (탭으로 나눔)
 #   상태: new (새 것 있음) · none (없음) · unknown (확인 못함 — 네트워크 실패 등. none 으로 적지 않는다)
 #   로그의 머리말은 "새 업데이트 확인: " 이다 — "<대상>: " 으로 쓰면 메뉴 막대가 갱신의 오류 문장으로 읽는다
 #--------------------------------------------------------------------------
@@ -905,6 +1070,24 @@ listPluginsAvailability() {
     printf '%s' "${lines}"
 }
 
+# 워크스페이스를 모두 합친 taskspace 줄을 출력한다
+listTaskspaceAvailability() {
+    local script places place states=""
+    script=$(taskspaceScript) || return 0
+    places=$(listTaskspaces)
+    [[ -n "${places}" ]] || return 0
+
+    while IFS= read -r place; do
+        states+="$(taskspaceAvailability "${script}" "${place}") "
+    done <<<"${places}"
+
+    case "${states}" in
+        *new*) printf 'taskspace\tnew\n' ;;
+        *unknown*) printf 'taskspace\tunknown\n' ;;
+        *) printf 'taskspace\tnone\n' ;;
+    esac
+}
+
 # 인자: dotfiles. 확인하고 결과를 한 번에 바꿔 넣는다. ( ) 안에서 부른다 — 여기서 난 오류와 trap 이 갱신에 닿지 않게
 checkAvailable() {
     local dotfiles=$1
@@ -919,6 +1102,7 @@ checkAvailable() {
         printf 'checked\t%s\n' "$(date +%s)"
         printf 'dotfiles\t%s\n' "$(dotfilesAvailability "${dotfiles}")"
         listPluginsAvailability "${workDir}"
+        listTaskspaceAvailability
     } >"${tmp}" || return 1
 
     # 확인하는 동안 갱신이 시작됐거나 끝났으면 받기 전의 결과다 — 버린다 (갱신이 끝에서 다시 확인한다)
@@ -1172,6 +1356,7 @@ main() {
     fi
 
     updatePlugins
+    updateTaskspaces
 
     writeStatusLine last_run "last_run"$'\t'"$(date '+%Y-%m-%d %H:%M')"$'\t'"$(date +%s)"
     (checkAvailable "${dotfiles}") || logCheck "끝내지 못함"

@@ -95,7 +95,7 @@ rotateLog() {
     [[ -f "${LOG}" ]] || return 0
 
     local size
-    size=$(stat -f%z "${LOG}")
+    size=$(wc -c <"${LOG}")
 
     if (( size > MAX_LOG_BYTES )); then
         mv -f "${LOG}" "${LOG}.1"
